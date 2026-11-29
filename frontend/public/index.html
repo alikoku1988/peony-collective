@@ -1395,9 +1395,10 @@ async function loadContactCheckboxes(search = '') {
   const data = await api('GET', `/api/contacts?limit=100&search=${encodeURIComponent(search)}`);
   allContacts = data.contacts || [];
   document.getElementById('contact-checkboxes').innerHTML = allContacts.map(c => `
-    <label class="checkbox-item">
+    <label class="checkbox-item" style="display:grid;grid-template-columns:20px minmax(0,1fr) 150px;align-items:center;gap:10px">
       <input type="checkbox" value="${c._id}" name="send-contact">
-      <span>${c.name} <span style="color:var(--text-soft);font-size:12px">${c.phone}</span></span>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</span>
+      <span style="color:var(--text-soft);font-size:13px;font-family:monospace">${esc(c.phone)}</span>
     </label>
   `).join('');
 }
