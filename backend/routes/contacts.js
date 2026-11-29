@@ -137,13 +137,14 @@ function analyze(records) {
     const raw = pick(r, ['phone', 'Phone', 'telefon', 'Telefon', 'numara', 'Numara']);
     const name = pick(r, ['name', 'Name', 'isim', 'İsim', 'ad', 'Ad']) || 'İsimsiz';
     const email = pick(r, ['email', 'Email', 'e-posta']);
+    const group = pick(r, ['group', 'Group', 'grup', 'Grup']);
     const n = normalizePhone(raw);
     if (!n.valid) { invalid.push({ line: i + 2, name, phone: raw, reason: n.reason }); return; }
     if (seen.has(n.phone)) { dupInFile++; return; }
     seen.add(n.phone);
     if (n.changed) fixed++;
     valid++;
-    rows.push({ name, phone: n.phone, email, original: raw, changed: n.changed });
+    rows.push({ name, phone: n.phone, email, group, original: raw, changed: n.changed });
   });
   return { rows, valid, fixed, dupInFile, invalid };
 }
@@ -172,11 +173,23 @@ router.post('/import', authMiddleware, upload.single('file'), async (req, res) =
     const records = parseCsv(req.file.buffer);
     const a = analyze(records);
     let imported = 0, errors = [];
+    const defaultGroup = (req.body.groupName || '').trim();
+    const groupCache = {};
+    const getGroup = async (name) => {
+      if (!groupCache[name]) groupCache[name] = (await Group.findOne({ name })) || (await Group.create({ name }));
+      return groupCache[name];
+    };
     for (const r of a.rows) {
       try {
         const update = { name: r.name, phone: r.phone };
         if (r.email) update.email = r.email;
-        await Contact.findOneAndUpdate({ phone: r.phone }, update, { upsert: true, new: true });
+        const c = await Contact.findOneAndUpdate({ phone: r.phone }, update, { upsert: true, new: true });
+        const gName = r.group || defaultGroup;
+        if (gName) {
+          const g = await getGroup(gName);
+          await Group.updateOne({ _id: g._id }, { $addToSet: { contacts: c._id } });
+          await Contact.updateOne({ _id: c._id }, { $addToSet: { groups: g._id } });
+        }
         imported++;
       } catch (e) { errors.push(e.message); }
     }

@@ -741,6 +741,11 @@ tr:hover td { background:var(--blush); }
       <label class="form-label">CSV Dosyası</label>
       <input type="file" accept=".csv" id="csv-file" class="input" onchange="document.getElementById('import-result').style.display='none'">
     </div>
+    <div class="form-group-inner" style="margin-bottom:16px">
+      <label class="form-label">Gruba ekle (isteğe bağlı)</label>
+      <input type="text" class="input" id="csv-group" placeholder="Grup adı — yoksa otomatik oluşturulur">
+      <div style="font-size:11px;color:var(--text-soft);margin-top:4px">CSV'de <strong>group</strong> sütunu varsa her kişi kendi grubuna eklenir.</div>
+    </div>
     <div id="import-result" style="display:none;padding:12px;border-radius:10px;background:var(--rose-light);font-size:13px;margin-bottom:16px;max-height:260px;overflow:auto"></div>
     <div class="modal-actions">
       <button class="btn btn-outline" onclick="closeModal('import-modal')">İptal</button>
@@ -1254,6 +1259,7 @@ async function postCSV(path) {
   if (!file) { toast('Lütfen CSV dosyası seçin', 'error'); return null; }
   const formData = new FormData();
   formData.append('file', file);
+  formData.append('groupName', document.getElementById('csv-group')?.value || '');
   const res = await fetch(`${API}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: formData });
   return res.json();
 }
