@@ -13,7 +13,8 @@ const seedAdmin = async () => {
         email: 'info@peonycollective.com',
         password: '123456',
         name: 'Peony Admin',
-        role: 'admin'
+        role: 'admin',
+        mustChangePassword: true
       });
       console.log('✅ Admin kullanıcı oluşturuldu');
     }
@@ -31,8 +32,26 @@ router.post('/login', async (req, res) => {
     if (!user) return res.status(401).json({ error: 'Email veya şifre hatalı' });
     const valid = await user.comparePassword(password);
     if (!valid) return res.status(401).json({ error: 'Email veya şifre hatalı' });
+    const mustChangePassword = !!user.mustChangePassword || password === '123456';
     const token = jwt.sign({ id: user._id, email: user.email, role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' });
-    res.json({ token, user: { id: user._id, email: user.email, name: user.name, role: user.role } });
+    res.json({ token, user: { id: user._id, email: user.email, name: user.name, role: user.role, mustChangePassword } });
+  } catch (e) {
+    res.status(500).json({ error: 'Sunucu hatası' });
+  }
+});
+
+// Change own password
+router.post('/change-password', authMiddleware, async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (!newPassword || newPassword.length < 8) return res.status(400).json({ error: 'Yeni şifre en az 8 karakter olmalı' });
+    if (newPassword === '123456') return res.status(400).json({ error: 'Varsayılan şifre kullanılamaz' });
+    const user = await User.findById(req.user.id);
+    if (!user || !(await user.comparePassword(currentPassword || ''))) return res.status(400).json({ error: 'Mevcut şifre hatalı' });
+    user.password = newPassword;
+    user.mustChangePassword = false;
+    await user.save();
+    res.json({ success: true });
   } catch (e) {
     res.status(500).json({ error: 'Sunucu hatası' });
   }

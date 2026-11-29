@@ -229,11 +229,11 @@ tr:hover td { background:var(--blush); }
     <div class="login-error" id="login-error"></div>
     <div class="form-group">
       <label>Email</label>
-      <input type="email" id="login-email" placeholder="info@peonycollective.com" value="info@peonycollective.com">
+      <input type="email" id="login-email" placeholder="info@peonycollective.com" autocomplete="username">
     </div>
     <div class="form-group">
       <label>Şifre</label>
-      <input type="password" id="login-password" placeholder="••••••" value="123456">
+      <input type="password" id="login-password" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()">
     </div>
     <button class="btn-primary" onclick="login()">Giriş Yap</button>
   </div>
@@ -366,6 +366,7 @@ tr:hover td { background:var(--blush); }
             </select>
           </div>
           <div style="display:flex;gap:8px">
+            <button class="btn btn-outline btn-sm" id="invalid-btn" onclick="showInvalid()" style="display:none;color:#b91c1c;border-color:#fca5a5">⚠️ Geçersiz: <span id="invalid-count">0</span></button>
             <button class="btn btn-outline btn-sm" onclick="cleanPhones()">🧹 Numaraları Temizle</button>
             <button class="btn btn-outline btn-sm" onclick="openImportModal()">📥 CSV İçe Aktar</button>
             <button class="btn btn-danger btn-sm" onclick="deleteAllContacts()">🗑️ Tümünü Sil</button>
@@ -532,6 +533,7 @@ tr:hover td { background:var(--blush); }
                 <div class="checkbox-list" id="contact-checkboxes" style="max-height:160px"></div>
               </div>
             </div>
+            <button class="btn btn-outline" style="width:100%;margin-bottom:8px" onclick="sendTest()">🧪 Önce Kendime Test Gönder</button>
             <button class="btn btn-rose" style="width:100%" onclick="startBulkSend()">🚀 Gönderimi Başlat</button>
           </div>
         </div>
@@ -605,7 +607,7 @@ tr:hover td { background:var(--blush); }
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Tip</th><th>Mesaj/Şablon</th><th>Toplam</th><th>Gönderildi</th><th>Başarısız</th><th>Durum</th><th>Tarih</th></tr>
+              <tr><th>Tip</th><th>Mesaj/Şablon</th><th>Toplam</th><th>Kabul</th><th>Teslim</th><th>Okundu</th><th>Başarısız</th><th>Durum</th><th>Tarih</th></tr>
             </thead>
             <tbody id="logs-table"></tbody>
           </table>
@@ -708,6 +710,28 @@ tr:hover td { background:var(--blush); }
   </div>
 </div>
 
+<!-- Change Password Modal -->
+<div class="modal-overlay" id="pw-modal">
+  <div class="modal">
+    <h2>🔒 Şifrenizi Değiştirin</h2>
+    <p id="pw-note" style="font-size:13px;color:var(--text-soft);margin-bottom:16px">Güvenliğiniz için varsayılan şifreyi değiştirmeniz gerekiyor (en az 8 karakter).</p>
+    <div class="form-group-inner" style="margin-bottom:12px"><label class="form-label">Mevcut şifre</label><input type="password" class="input" id="pw-current"></div>
+    <div class="form-group-inner" style="margin-bottom:12px"><label class="form-label">Yeni şifre</label><input type="password" class="input" id="pw-new"></div>
+    <div class="form-group-inner" style="margin-bottom:12px"><label class="form-label">Yeni şifre (tekrar)</label><input type="password" class="input" id="pw-new2"></div>
+    <div class="modal-actions"><button class="btn btn-rose" onclick="changePassword()">Kaydet</button></div>
+  </div>
+</div>
+
+<!-- Invalid numbers Modal -->
+<div class="modal-overlay" id="invalid-modal">
+  <div class="modal" style="max-width:640px">
+    <h2>⚠️ Geçersiz Numaralar</h2>
+    <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">Bu kişilere mesaj gönderilemez. Numarayı düzeltin veya kişiyi silin.</p>
+    <div id="invalid-list" style="max-height:340px;overflow:auto;font-size:13px"></div>
+    <div class="modal-actions"><button class="btn btn-outline" onclick="closeModal('invalid-modal')">Kapat</button></div>
+  </div>
+</div>
+
 <!-- Import Modal -->
 <div class="modal-overlay" id="import-modal">
   <div class="modal">
@@ -715,12 +739,13 @@ tr:hover td { background:var(--blush); }
     <p style="font-size:13px;color:var(--text-soft);margin-bottom:20px">CSV dosyanızda <strong>name</strong> ve <strong>phone</strong> sütunları bulunmalıdır. Telefon numaraları uluslararası formatta olmalıdır (ör: 905551234567)</p>
     <div class="form-group-inner" style="margin-bottom:16px">
       <label class="form-label">CSV Dosyası</label>
-      <input type="file" accept=".csv" id="csv-file" class="input">
+      <input type="file" accept=".csv" id="csv-file" class="input" onchange="document.getElementById('import-result').style.display='none'">
     </div>
-    <div id="import-result" style="display:none;padding:12px;border-radius:10px;background:var(--rose-light);font-size:13px;margin-bottom:16px"></div>
+    <div id="import-result" style="display:none;padding:12px;border-radius:10px;background:var(--rose-light);font-size:13px;margin-bottom:16px;max-height:260px;overflow:auto"></div>
     <div class="modal-actions">
       <button class="btn btn-outline" onclick="closeModal('import-modal')">İptal</button>
-      <button class="btn btn-rose" onclick="importCSV()">İçe Aktar</button>
+      <button class="btn btn-outline" onclick="previewCSV()">🔍 Önizle</button>
+      <button class="btn btn-rose" id="import-btn" onclick="importCSV()">İçe Aktar</button>
     </div>
   </div>
 </div>
@@ -857,6 +882,7 @@ async function login() {
     document.getElementById('user-email').textContent = currentUser.email;
     document.getElementById('user-avatar').textContent = currentUser.name[0].toUpperCase();
     initApp();
+    if (data.user.mustChangePassword) openPwModal(true, password);
   } catch(e) { showLoginError('Bağlantı hatası'); }
 }
 
@@ -912,6 +938,7 @@ function showPage(page) {
 function initApp() {
   loadDashboard();
   loadGroupsData();
+  checkInvalid();
 }
 
 // ========== API HELPER ==========
@@ -1183,12 +1210,12 @@ async function deleteAllContacts() {
 }
 
 async function cleanPhones() {
-  if (!confirm('Tüm numaraların başındaki +, boşluk ve tire işaretleri temizlenecek. Devam?')) return;
+  if (!confirm('Tüm numaralar WhatsApp formatına (90532...) çevrilecek; aynı numaralı tekrarlar birleştirilecek. Devam?')) return;
   try {
     const data = await api('POST', '/api/contacts/clean-phones');
     if (data.error) { toast(data.error, 'error'); return; }
-    toast(`${data.updated} numara temizlendi`, 'success');
-    loadContacts(currentPage);
+    toast(`${data.updated} düzeltildi, ${data.merged||0} tekrar birleştirildi, ${data.invalid||0} geçersiz kaldı`, 'success');
+    loadContacts(currentPage); checkInvalid();
   } catch(e) { toast('Hata oluştu', 'error'); }
 }
 
@@ -1220,23 +1247,87 @@ async function saveContact() {
 // ========== CSV IMPORT ==========
 function openImportModal() { openModal('import-modal'); }
 
-async function importCSV() {
+function esc(t) { return String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+async function postCSV(path) {
   const file = document.getElementById('csv-file').files[0];
-  if (!file) { toast('Lütfen CSV dosyası seçin', 'error'); return; }
+  if (!file) { toast('Lütfen CSV dosyası seçin', 'error'); return null; }
   const formData = new FormData();
   formData.append('file', file);
-  const res = await fetch(`${API}/api/contacts/import`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: formData
-  });
-  const data = await res.json();
+  const res = await fetch(`${API}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: formData });
+  return res.json();
+}
+
+function invalidTable(list) {
+  if (!list || !list.length) return '';
+  return '<table style="width:100%;font-size:12px;margin-top:6px"><tr><th align=left>Satır</th><th align=left>İsim</th><th align=left>Numara</th><th align=left>Sorun</th></tr>' +
+    list.map(r => `<tr><td>${r.line||''}</td><td>${esc(r.name)}</td><td style="font-family:monospace">${esc(r.phone)}</td><td>${esc(r.reason)}</td></tr>`).join('') + '</table>';
+}
+
+async function previewCSV() {
+  const d = await postCSV('/api/contacts/import/preview');
+  if (!d) return;
+  if (d.error) { toast(d.error, 'error'); return; }
+  const el = document.getElementById('import-result');
+  el.style.display = 'block';
+  el.innerHTML = `<div><strong>${d.total}</strong> satır okundu</div>
+    <div style="margin-top:6px">✅ Geçerli: <strong>${d.valid}</strong> (yeni: <strong>${d.newContacts}</strong>, zaten kayıtlı: ${d.alreadyInDb})</div>
+    <div>🔧 Otomatik düzeltilecek (0532… → 90532…): <strong>${d.fixed}</strong></div>
+    <div>♻️ Dosyada tekrar eden: <strong>${d.duplicatesInFile}</strong></div>
+    <div style="color:#b91c1c">⚠️ Geçersiz (atlanacak): <strong>${d.invalidCount}</strong></div>
+    ${invalidTable(d.invalid)}
+    ${d.sample?.length ? '<div style="margin-top:8px;color:var(--text-soft)">Örnek: ' + d.sample.slice(0,4).map(r => esc(r.name) + ' → ' + r.phone).join(' · ') + '</div>' : ''}
+    <div style="margin-top:8px"><em>Onaylıyorsanız “İçe Aktar”a basın.</em></div>`;
+}
+
+async function importCSV() {
+  const data = await postCSV('/api/contacts/import');
+  if (!data) return;
   if (data.error) { toast(data.error, 'error'); return; }
   const resultEl = document.getElementById('import-result');
   resultEl.style.display = 'block';
-  resultEl.innerHTML = `✅ <strong>${data.imported}</strong> kişi içe aktarıldı, <strong>${data.skipped}</strong> atlandı (toplam ${data.total})`;
+  resultEl.innerHTML = `✅ <strong>${data.imported}</strong> kişi içe aktarıldı (${data.fixed||0} numara düzeltildi), <strong>${data.skipped}</strong> atlandı (toplam ${data.total})` + invalidTable(data.invalid);
   toast(`${data.imported} kişi içe aktarıldı`, 'success');
-  loadContacts(1);
+  loadContacts(1); checkInvalid();
+}
+
+async function checkInvalid() {
+  try {
+    const d = await api('GET', '/api/contacts/invalid');
+    document.getElementById('invalid-count').textContent = d.count;
+    document.getElementById('invalid-btn').style.display = d.count ? '' : 'none';
+  } catch(e) {}
+}
+
+async function showInvalid() {
+  document.querySelector('#invalid-modal h2').textContent = '⚠️ Geçersiz Numaralar';
+  document.querySelector('#invalid-modal p').textContent = 'Bu kişilere mesaj gönderilemez. Numarayı düzeltin veya kişiyi silin.';
+  const d = await api('GET', '/api/contacts/invalid');
+  document.getElementById('invalid-list').innerHTML = d.contacts.length
+    ? '<table style="width:100%"><tr><th align=left>İsim</th><th align=left>Numara</th><th align=left>Sorun</th><th></th></tr>' +
+      d.contacts.map(c => `<tr><td>${esc(c.name)}</td><td style="font-family:monospace">${esc(c.phone)}</td><td>${esc(c.reason)}</td><td><button class="btn btn-danger btn-sm" onclick="deleteInvalid('${c._id}')">Sil</button></td></tr>`).join('') + '</table>'
+    : 'Geçersiz numara yok 🎉';
+  openModal('invalid-modal');
+}
+async function deleteInvalid(id) { await api('DELETE', `/api/contacts/${id}`); showInvalid(); checkInvalid(); loadContacts(currentPage); }
+
+// ========== PASSWORD ==========
+let pwForced = false;
+function openPwModal(forced, current) {
+  pwForced = !!forced;
+  document.getElementById('pw-current').value = current || '';
+  document.getElementById('pw-new').value = '';
+  document.getElementById('pw-new2').value = '';
+  openModal('pw-modal');
+}
+async function changePassword() {
+  const cur = document.getElementById('pw-current').value;
+  const n1 = document.getElementById('pw-new').value, n2 = document.getElementById('pw-new2').value;
+  if (n1 !== n2) { toast('Yeni şifreler eşleşmiyor', 'error'); return; }
+  const d = await api('POST', '/api/auth/change-password', { currentPassword: cur, newPassword: n1 });
+  if (d.error) { toast(d.error, 'error'); return; }
+  toast('Şifre değiştirildi', 'success');
+  closeModal('pw-modal');
 }
 
 // ========== GROUPS ==========
@@ -1503,6 +1594,29 @@ async function uploadTemplateMedia() {
 }
 
 
+async function sendTest() {
+  const message = document.getElementById('send-message').value;
+  const templateName = document.getElementById('send-template-input')?.value || document.getElementById('send-template-select').value;
+  const templateLanguage = document.getElementById('send-template-lang').value;
+  if (sendMode === 'text' && !message) { toast('Mesaj yazın', 'error'); return; }
+  if (sendMode === 'template' && !templateName) { toast('Şablon seçin', 'error'); return; }
+  let last = ''; try { last = localStorage.getItem('peony_test_phone') || ''; } catch(e) {}
+  const phone = prompt('Test mesajı hangi numaraya gitsin? (kendi WhatsApp numaranız)', last);
+  if (!phone) return;
+  try { localStorage.setItem('peony_test_phone', phone); } catch(e) {}
+  let mediaId = null;
+  if (sendMode === 'template') {
+    const header = currentTemplateData?.components?.find(c => c.type === 'HEADER');
+    if (header && ['IMAGE','VIDEO','DOCUMENT'].includes(header?.format)) {
+      mediaId = await uploadTemplateMedia();
+      if (!mediaId) { toast('Medya yüklenemedi', 'error'); return; }
+    }
+  }
+  const d = await api('POST', '/api/messages/test', { phone, messageType: sendMode, message, templateName, templateLanguage, mediaId });
+  if (d.error) { toast(d.error, 'error'); return; }
+  toast(`Test gönderildi → ${d.phone}. Birkaç saniye içinde WhatsApp'ınıza düşmeli.`, 'success');
+}
+
 async function startBulkSend() {
   const groupIds = [...document.querySelectorAll('[name=send-group]:checked')].map(el => el.value);
   const contactIds = [...document.querySelectorAll('[name=send-contact]:checked')].map(el => el.value);
@@ -1648,15 +1762,32 @@ async function deleteScheduled(id) {
 async function loadLogs() {
   const data = await api('GET', '/api/messages/logs');
   const tbody = document.getElementById('logs-table');
-  tbody.innerHTML = data.map(l => `<tr>
+  tbody.innerHTML = data.map(l => {
+    const d = l.delivery || {};
+    const delivered = (d.delivered||0) + (d.read||0), read = d.read||0;
+    return `<tr style="cursor:pointer" onclick="showLogDetails('${l._id}')" title="Kişi bazlı detay için tıklayın">
     <td><span class="badge badge-rose">${l.type}</span></td>
-    <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-soft)">${l.message || l.templateName || '—'}</td>
+    <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-soft)">${esc(l.message || l.templateName || '—')}</td>
     <td>${l.totalContacts}</td>
-    <td style="color:#22c55e"><strong>${l.sentCount}</strong></td>
-    <td style="color:#ef4444">${l.failedCount}</td>
+    <td>${l.sentCount}</td>
+    <td style="color:#22c55e"><strong>${delivered}</strong></td>
+    <td style="color:#3b82f6">${read}</td>
+    <td style="color:#ef4444">${Math.max(l.failedCount||0, d.failed||0)}</td>
     <td>${statusBadge(l.status)}</td>
     <td style="color:var(--text-soft)">${formatDate(l.createdAt)}</td>
-  </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--text-soft)">Henüz gönderim yok</td></tr>';
+  </tr>`; }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--text-soft)">Henüz gönderim yok</td></tr>';
+}
+
+const ST_LABEL = { accepted:'⏳ Meta kabul etti', sent:'📤 Gönderildi', delivered:'✅ Teslim edildi', read:'👁️ Okundu', failed:'❌ Başarısız' };
+async function showLogDetails(id) {
+  const items = await api('GET', `/api/messages/logs/${id}/details`);
+  document.getElementById('invalid-list').innerHTML = items.length
+    ? '<table style="width:100%"><tr><th align=left>İsim</th><th align=left>Numara</th><th align=left>Durum</th></tr>' +
+      items.map(i => `<tr><td>${esc(i.name)}</td><td style="font-family:monospace">${esc(i.phone)}</td><td>${ST_LABEL[i.status]||i.status}${i.error ? ' <span style="color:#b91c1c">'+esc(i.error)+'</span>' : ''}</td></tr>`).join('') + '</table>'
+    : 'Kayıt yok';
+  document.querySelector('#invalid-modal h2').textContent = '📨 Gönderim Detayı';
+  document.querySelector('#invalid-modal p').textContent = '“Meta kabul etti” bir süre sonra Teslim/Okundu olmazsa mesaj ulaşmamış demektir.';
+  openModal('invalid-modal');
 }
 
 // ========== USERS ==========

@@ -62,13 +62,15 @@ cron.schedule('* * * * *', async () => {
 
       for (let i = 0; i < scheduled.contacts.length; i++) {
         const contact = scheduled.contacts[i];
+        const n = require('./utils/phone').normalizePhone(contact.phone);
         try {
+          if (!n.valid) throw new Error('Geçersiz numara');
           if (scheduled.messageType === 'template') {
             await axios.post(
               `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
               {
                 messaging_product: 'whatsapp',
-                to: contact.phone,
+                to: n.phone,
                 type: 'template',
                 template: {
                   name: scheduled.templateName,
@@ -82,7 +84,7 @@ cron.schedule('* * * * *', async () => {
               `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
               {
                 messaging_product: 'whatsapp',
-                to: contact.phone,
+                to: n.phone,
                 type: 'text',
                 text: { body: scheduled.message }
               },

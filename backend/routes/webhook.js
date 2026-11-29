@@ -2,6 +2,9 @@ const express = require('express');
 const router = express.Router();
 const Contact = require('../models/Contact');
 const IncomingMessage = require('../models/IncomingMessage');
+const MessageStatus = require('../models/MessageStatus');
+
+const ORDER = { accepted: 0, sent: 1, delivered: 2, read: 3 };
 
 // Verify webhook
 router.get('/', (req, res) => {
@@ -23,6 +26,23 @@ router.post('/', async (req, res) => {
           const value = change.value;
           const messages = value?.messages;
           const contacts = value?.contacts;
+
+          // Teslimat durumları (sent / delivered / read / failed)
+          for (const st of (value?.statuses || [])) {
+            try {
+              const doc = await MessageStatus.findOne({ waMessageId: st.id });
+              if (!doc) continue;
+              if (st.status === 'failed') {
+                doc.status = 'failed';
+                doc.error = st.errors?.[0] ? `${st.errors[0].code}: ${st.errors[0].title || st.errors[0].message || ''}` : 'Teslim edilemedi';
+              } else if (ORDER[st.status] !== undefined && (doc.status === 'failed' || ORDER[st.status] > ORDER[doc.status])) {
+                doc.status = st.status;
+                if (doc.status !== 'failed') doc.error = undefined;
+              }
+              doc.updatedAt = new Date();
+              await doc.save();
+            } catch (e) { console.error('Status update error:', e.message); }
+          }
 
           if (messages) {
             for (const msg of messages) {

@@ -10,15 +10,68 @@ const router = express.Router();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
-// Normalize phone — remove + prefix
-function normalizePhone(phone) {
-  return phone ? phone.replace(/^\+/, '') : phone;
+const MessageStatus = require('../models/MessageStatus');
+const { normalizePhone } = require('../utils/phone');
+
+function buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId }) {
+  if (messageType === 'template') {
+    return {
+      messaging_product: 'whatsapp', to: phone, type: 'template',
+      template: {
+        name: templateName,
+        language: { code: templateLanguage || 'tr' },
+        ...(mediaId ? { components: [{ type: 'header', parameters: [{ type: 'image', image: { id: mediaId } }] }] } : {})
+      }
+    };
+  }
+  return { messaging_product: 'whatsapp', to: phone, type: 'text', text: { body: message } };
 }
+
+async function sendToWhatsApp(payload) {
+  const r = await axios.post(
+    `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
+    payload,
+    { headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } }
+  );
+  return r.data?.messages?.[0]?.id;
+}
+
+// Kendi numarana test gönderimi
+router.post('/test', authMiddleware, async (req, res) => {
+  try {
+    const n = normalizePhone(req.body.phone);
+    if (!n.valid) return res.status(400).json({ error: 'Geçersiz numara: ' + n.reason });
+    if (req.body.messageType === 'text' && !req.body.message) return res.status(400).json({ error: 'Mesaj boş' });
+    if (req.body.messageType === 'template' && !req.body.templateName) return res.status(400).json({ error: 'Şablon seçilmedi' });
+    const waId = await sendToWhatsApp(buildPayload(n.phone, req.body));
+    await MessageStatus.create({ waMessageId: waId, name: 'TEST', phone: n.phone });
+    res.json({ success: true, phone: n.phone, waMessageId: waId });
+  } catch (e) {
+    res.status(400).json({ error: e.response?.data?.error?.message || e.message });
+  }
+});
+
+// Bir gönderimin kişi bazlı gerçek durumları
+router.get('/logs/:id/details', authMiddleware, async (req, res) => {
+  try {
+    const items = await MessageStatus.find({ log: req.params.id }).sort({ createdAt: 1 });
+    res.json(items);
+  } catch (e) {
+    res.status(500).json({ error: 'Sunucu hatası' });
+  }
+});
 
 // Get message logs
 router.get('/logs', authMiddleware, async (req, res) => {
   try {
-    const logs = await MessageLog.find().sort({ createdAt: -1 }).limit(50);
+    const logs = await MessageLog.find().sort({ createdAt: -1 }).limit(50).lean();
+    const agg = await MessageStatus.aggregate([
+      { $match: { log: { $in: logs.map(l => l._id) } } },
+      { $group: { _id: { log: '$log', status: '$status' }, n: { $sum: 1 } } }
+    ]);
+    for (const l of logs) l.delivery = { accepted: 0, sent: 0, delivered: 0, read: 0, failed: 0 };
+    const byId = Object.fromEntries(logs.map(l => [String(l._id), l]));
+    for (const a of agg) { const l = byId[String(a._id.log)]; if (l) l.delivery[a._id.status] = a.n; }
     res.json(logs);
   } catch (e) {
     res.status(500).json({ error: 'Sunucu hatası' });
@@ -110,54 +163,25 @@ router.post('/bulk', authMiddleware, async (req, res) => {
 
     for (let i = 0; i < contacts.length; i++) {
       const contact = contacts[i];
-      const phone = normalizePhone(contact.phone);
+      const n = normalizePhone(contact.phone);
+      const phone = n.phone;
 
       try {
-        let payload;
-        if (messageType === 'template') {
-          payload = {
-            messaging_product: 'whatsapp',
-            to: phone,
-            type: 'template',
-            template: {
-              name: templateName,
-              language: { code: templateLanguage || 'tr' },
-              ...(mediaId ? {
-                components: [{
-                  type: 'header',
-                  parameters: [{ type: 'image', image: { id: mediaId } }]
-                }]
-              } : {})
-            }
-          };
-        } else {
-          payload = {
-            messaging_product: 'whatsapp',
-            to: phone,
-            type: 'text',
-            text: { body: message }
-          };
-        }
-
-        console.log(`Sending to ${phone}:`, JSON.stringify(payload));
-
-        const apiRes = await axios.post(
-          `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
-          payload,
-          { headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } }
-        );
-
-        console.log(`✅ Sent to ${phone}`);
+        if (!n.valid) throw new Error('Geçersiz numara: ' + n.reason);
+        const waId = await sendToWhatsApp(buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId }));
+        await MessageStatus.create({ waMessageId: waId, log: log._id, contact: contact._id, name: contact.name, phone });
+        console.log(`✅ Accepted for ${phone} (${waId})`);
         sent++;
         send({ type: 'progress', current: i + 1, total: contacts.length, sent, failed, contact: contact.name, status: 'success' });
       } catch (e) {
         const errMsg = e.response?.data?.error?.message || e.message;
         console.error(`❌ Failed to ${phone}:`, errMsg);
         failed++;
+        try { await MessageStatus.create({ log: log._id, contact: contact._id, name: contact.name, phone, status: 'failed', error: errMsg }); } catch (_) {}
         send({ type: 'progress', current: i + 1, total: contacts.length, sent, failed, contact: contact.name, status: 'failed', error: errMsg });
       }
 
-      if (i < contacts.length - 1) {
+      if (i < contacts.length - 1 && n.valid) {
         const delay = Math.floor(Math.random() * 10000) + 15000;
         send({ type: 'waiting', delay: Math.round(delay / 1000) });
         await new Promise(r => setTimeout(r, delay));

@@ -8,10 +8,15 @@ const router = express.Router();
 
 const upload = multer({ storage: multer.memoryStorage() });
 
-// Normalize phone
-function normalizePhone(phone) {
-  if (!phone) return phone;
-  return phone.replace(/[\s\+\-\(\)\.]/g, '');
+const { normalizePhone } = require('../utils/phone');
+
+function pick(record, keys) {
+  for (const k of keys) if (record[k]) return record[k];
+  return '';
+}
+function parseCsv(buffer) {
+  let content = buffer.toString('utf-8').replace(/^\uFEFF/, '');
+  return parse(content, { columns: true, skip_empty_lines: true, trim: true, relax_column_count: true });
 }
 
 // Get all contacts
@@ -39,7 +44,9 @@ router.get('/', authMiddleware, async (req, res) => {
 // Create contact
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    const data = { ...req.body, phone: normalizePhone(req.body.phone) };
+    const n = normalizePhone(req.body.phone);
+    if (!n.valid) return res.status(400).json({ error: 'Geçersiz numara: ' + n.reason });
+    const data = { ...req.body, phone: n.phone };
     const contact = await Contact.create(data);
     res.json(contact);
   } catch (e) {
@@ -52,10 +59,15 @@ router.post('/', authMiddleware, async (req, res) => {
 router.put('/:id', authMiddleware, async (req, res) => {
   try {
     const data = { ...req.body };
-    if (data.phone) data.phone = normalizePhone(data.phone);
+    if (data.phone) {
+      const n = normalizePhone(data.phone);
+      if (!n.valid) return res.status(400).json({ error: 'Geçersiz numara: ' + n.reason });
+      data.phone = n.phone;
+    }
     const contact = await Contact.findByIdAndUpdate(req.params.id, data, { new: true });
     res.json(contact);
   } catch (e) {
+    if (e.code === 11000) return res.status(400).json({ error: 'Bu telefon numarası zaten kayıtlı' });
     res.status(500).json({ error: 'Sunucu hatası' });
   }
 });
@@ -75,19 +87,32 @@ router.delete('/delete-all', authMiddleware, async (req, res) => {
 // ✅ Clean phone numbers - must be BEFORE /:id route
 router.post('/clean-phones', authMiddleware, async (req, res) => {
   try {
-    const contacts = await Contact.find({ phone: /^\+|.*\s.*|.*\(.*/ });
-    let updated = 0;
+    const contacts = await Contact.find({}, 'phone');
+    let updated = 0, merged = 0, invalid = 0;
     for (const c of contacts) {
-      const cleaned = normalizePhone(c.phone);
-      if (cleaned !== c.phone) {
-        try {
-          await Contact.findByIdAndUpdate(c._id, { phone: cleaned });
-          updated++;
-        } catch(e) {}
+      const n = normalizePhone(c.phone);
+      if (!n.valid) { invalid++; continue; }
+      if (n.phone !== c.phone) {
+        const dup = await Contact.findOne({ phone: n.phone, _id: { $ne: c._id } });
+        if (dup) { await Contact.findByIdAndDelete(c._id); merged++; continue; }
+        await Contact.findByIdAndUpdate(c._id, { phone: n.phone });
+        updated++;
       }
     }
-    console.log(`✅ Cleaned ${updated} phone numbers`);
-    res.json({ updated, total: contacts.length });
+    console.log(`✅ Clean: updated=${updated} merged=${merged} invalid=${invalid}`);
+    res.json({ updated, merged, invalid, total: contacts.length });
+  } catch (e) {
+    res.status(500).json({ error: 'Sunucu hatası' });
+  }
+});
+
+// Geçersiz numaralı kişiler (WhatsApp'a gönderilemez)
+router.get('/invalid', authMiddleware, async (req, res) => {
+  try {
+    const all = await Contact.find({}, 'name phone');
+    const bad = all.filter(c => !normalizePhone(c.phone).valid)
+      .map(c => ({ _id: c._id, name: c.name, phone: c.phone, reason: normalizePhone(c.phone).reason }));
+    res.json({ count: bad.length, contacts: bad.slice(0, 500) });
   } catch (e) {
     res.status(500).json({ error: 'Sunucu hatası' });
   }
@@ -103,34 +128,62 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-// CSV Import
+// CSV analiz (veritabanına yazmaz)
+function analyze(records) {
+  const rows = [], seen = new Set();
+  let valid = 0, fixed = 0, dupInFile = 0;
+  const invalid = [];
+  records.forEach((r, i) => {
+    const raw = pick(r, ['phone', 'Phone', 'telefon', 'Telefon', 'numara', 'Numara']);
+    const name = pick(r, ['name', 'Name', 'isim', 'İsim', 'ad', 'Ad']) || 'İsimsiz';
+    const email = pick(r, ['email', 'Email', 'e-posta']);
+    const n = normalizePhone(raw);
+    if (!n.valid) { invalid.push({ line: i + 2, name, phone: raw, reason: n.reason }); return; }
+    if (seen.has(n.phone)) { dupInFile++; return; }
+    seen.add(n.phone);
+    if (n.changed) fixed++;
+    valid++;
+    rows.push({ name, phone: n.phone, email, original: raw, changed: n.changed });
+  });
+  return { rows, valid, fixed, dupInFile, invalid };
+}
+
+router.post('/import/preview', authMiddleware, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Dosya bulunamadı' });
+    const records = parseCsv(req.file.buffer);
+    const a = analyze(records);
+    const existing = await Contact.countDocuments({ phone: { $in: a.rows.map(r => r.phone) } });
+    res.json({
+      total: records.length, valid: a.valid, fixed: a.fixed, duplicatesInFile: a.dupInFile,
+      alreadyInDb: existing, newContacts: a.valid - existing,
+      invalidCount: a.invalid.length, invalid: a.invalid.slice(0, 200),
+      sample: a.rows.slice(0, 8)
+    });
+  } catch (e) {
+    res.status(400).json({ error: 'CSV okunamadı: ' + e.message });
+  }
+});
+
+// CSV Import (geçersiz numaralar atlanır)
 router.post('/import', authMiddleware, upload.single('file'), async (req, res) => {
   try {
-    const content = req.file.buffer.toString('utf-8');
-    const records = parse(content, { columns: true, skip_empty_lines: true, trim: true });
-    
-    let imported = 0, skipped = 0, errors = [];
-
-    for (const record of records) {
+    if (!req.file) return res.status(400).json({ error: 'Dosya bulunamadı' });
+    const records = parseCsv(req.file.buffer);
+    const a = analyze(records);
+    let imported = 0, errors = [];
+    for (const r of a.rows) {
       try {
-        const rawPhone = record.phone || record.Phone || record.telefon || record.Telefon || '';
-        const phone = normalizePhone(rawPhone);
-        const name = record.name || record.Name || record.isim || record.İsim || 'İsimsiz';
-        if (!phone) { skipped++; continue; }
-        
-        await Contact.findOneAndUpdate(
-          { phone },
-          { name, phone, email: record.email || record.Email || '' },
-          { upsert: true, new: true }
-        );
+        const update = { name: r.name, phone: r.phone };
+        if (r.email) update.email = r.email;
+        await Contact.findOneAndUpdate({ phone: r.phone }, update, { upsert: true, new: true });
         imported++;
-      } catch (e) {
-        skipped++;
-        errors.push(e.message);
-      }
+      } catch (e) { errors.push(e.message); }
     }
-
-    res.json({ imported, skipped, total: records.length, errors: errors.slice(0, 5) });
+    res.json({
+      imported, skipped: a.invalid.length + a.dupInFile + errors.length, total: records.length,
+      fixed: a.fixed, invalid: a.invalid.slice(0, 200), errors: errors.slice(0, 5)
+    });
   } catch (e) {
     res.status(500).json({ error: 'CSV işleme hatası: ' + e.message });
   }

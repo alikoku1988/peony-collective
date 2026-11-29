@@ -1,0 +1,16 @@
+const mongoose = require('mongoose');
+
+// Her gönderilen mesajın gerçek teslimat durumu (Meta webhook ile güncellenir)
+const schema = new mongoose.Schema({
+  waMessageId: { type: String, index: true },
+  log: { type: mongoose.Schema.Types.ObjectId, ref: 'MessageLog', index: true },
+  contact: { type: mongoose.Schema.Types.ObjectId, ref: 'Contact' },
+  name: String,
+  phone: String,
+  status: { type: String, enum: ['accepted', 'sent', 'delivered', 'read', 'failed'], default: 'accepted' },
+  error: String,
+  updatedAt: { type: Date, default: Date.now },
+  createdAt: { type: Date, default: Date.now }
+});
+
+module.exports = mongoose.model('MessageStatus', schema);
