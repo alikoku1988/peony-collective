@@ -629,7 +629,9 @@ tr:hover td { background:var(--blush); }
           </div>
           <div style="display:flex;gap:8px">
             <button class="btn btn-outline btn-sm" onclick="markAllRead()">✓ Tümünü Okundu İşaretle</button>
-            <span style="font-size:12px;color:var(--text-soft);margin-right:8px">🔄 Otomatik yenileniyor (10 sn)</span>
+            <button class="btn btn-outline btn-sm" id="notif-sound-btn" onclick="toggleSound()">🔊 Ses: açık</button>
+            <button class="btn btn-outline btn-sm" id="notif-browser-btn" onclick="toggleBrowserNotif()">🔕 Bildirim: kapalı</button>
+            <span style="font-size:12px;color:var(--text-soft);margin:0 8px">🔄 Otomatik yenileniyor (10 sn)</span>
             <button class="btn btn-outline btn-sm" onclick="loadIncoming()">Şimdi yenile</button>
           </div>
         </div>
@@ -1028,6 +1030,7 @@ function updateUnreadBadge(count) {
   const navBadge = document.getElementById('nav-unread-badge');
   if (badge) { badge.textContent = count; badge.style.display = count > 0 ? 'inline' : 'none'; }
   if (navBadge) { navBadge.textContent = count; navBadge.style.display = count > 0 ? 'inline' : 'none'; }
+  document.title = (count > 0 ? `(${count}) ` : '') + 'Peony Collective — WhatsApp Panel';
 }
 
 async function markRead(id) {
@@ -1066,14 +1069,79 @@ async function sendReply() {
   loadIncoming();
 }
 
-// Check unread count periodically
-setInterval(async () => {
-  if (document.hidden || !token) return;
+// ========== BİLDİRİMLER (ses + tarayıcı) ==========
+let seenIncoming = null;          // null = ilk kontrol (sessiz)
+let notifSound = true, notifBrowser = false;
+try { notifSound = localStorage.getItem('peony_notif_sound') !== '0'; notifBrowser = localStorage.getItem('peony_notif_browser') === '1'; } catch(e) {}
+
+function beep() {
   try {
-    const data = await api('GET', '/api/incoming/unread-count');
-    updateUnreadBadge(data.count || 0);
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC(), o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(880, ctx.currentTime); o.frequency.setValueAtTime(1175, ctx.currentTime + 0.12);
+    g.gain.setValueAtTime(0.0001, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
+    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.5);
+    setTimeout(() => ctx.close(), 700);
   } catch(e) {}
-}, 15000);
+}
+
+function notifyNew(msgs) {
+  if (notifSound) beep();
+  if (notifBrowser && 'Notification' in window && Notification.permission === 'granted') {
+    const m = msgs[0];
+    const title = msgs.length > 1 ? `${msgs.length} yeni mesaj` : `💬 ${m.name || m.from}`;
+    const body = msgs.length > 1 ? msgs.map(x => (x.name || x.from)).slice(0, 3).join(', ') : (m.message || '');
+    try {
+      const n = new Notification(title, { body, tag: 'peony-incoming' });
+      n.onclick = () => { window.focus(); showPage('incoming'); n.close(); };
+    } catch(e) {}
+  }
+}
+
+async function pollIncoming() {
+  if (!token) return;
+  try {
+    const data = await api('GET', '/api/incoming?unread=true&limit=20');
+    const list = data.messages || [];
+    updateUnreadBadge(data.total ?? list.length);
+    const ids = new Set(list.map(m => m._id));
+    if (seenIncoming) {
+      const fresh = list.filter(m => !seenIncoming.has(m._id));
+      if (fresh.length) {
+        notifyNew(fresh);
+        if (pageActive('incoming')) loadIncoming(true);
+      }
+    }
+    seenIncoming = ids;
+  } catch(e) {}
+}
+setInterval(pollIncoming, 10000);
+setTimeout(pollIncoming, 2500);
+
+function updateNotifButtons() {
+  const sb = document.getElementById('notif-sound-btn'), bb = document.getElementById('notif-browser-btn');
+  if (sb) sb.textContent = notifSound ? '🔊 Ses: açık' : '🔇 Ses: kapalı';
+  if (bb) bb.textContent = notifBrowser ? '🔔 Bildirim: açık' : '🔕 Bildirim: kapalı';
+}
+function toggleSound() {
+  notifSound = !notifSound;
+  try { localStorage.setItem('peony_notif_sound', notifSound ? '1' : '0'); } catch(e) {}
+  if (notifSound) beep();           // kullanıcı etkileşimi ile sesi de etkinleştirir
+  updateNotifButtons();
+}
+async function toggleBrowserNotif() {
+  if (!('Notification' in window)) { toast('Bu tarayıcı bildirimleri desteklemiyor', 'error'); return; }
+  if (notifBrowser) { notifBrowser = false; }
+  else {
+    const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Tarayıcı bildirimi izni verilmedi', 'error'); updateNotifButtons(); return; }
+    notifBrowser = true;
+    new Notification('Peony Collective', { body: 'Yeni mesaj bildirimleri açıldı 🌸' });
+  }
+  try { localStorage.setItem('peony_notif_browser', notifBrowser ? '1' : '0'); } catch(e) {}
+  updateNotifButtons();
+}
+document.addEventListener('DOMContentLoaded', updateNotifButtons);
 
 // Otomatik yenileme: ilgili sayfa açıkken ve sekme görünürken her 10 sn
 function pageActive(id) { return document.getElementById('page-' + id)?.classList.contains('active'); }
