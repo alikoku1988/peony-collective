@@ -629,7 +629,8 @@ tr:hover td { background:var(--blush); }
           </div>
           <div style="display:flex;gap:8px">
             <button class="btn btn-outline btn-sm" onclick="markAllRead()">✓ Tümünü Okundu İşaretle</button>
-            <button class="btn btn-outline btn-sm" onclick="loadIncoming()">🔄 Yenile</button>
+            <span style="font-size:12px;color:var(--text-soft);margin-right:8px">🔄 Otomatik yenileniyor (10 sn)</span>
+            <button class="btn btn-outline btn-sm" onclick="loadIncoming()">Şimdi yenile</button>
           </div>
         </div>
         <div id="incoming-list">
@@ -983,11 +984,15 @@ async function loadDashboard() {
 }
 
 // ========== INCOMING MESSAGES ==========
-async function loadIncoming() {
+let lastIncomingSig = '';
+async function loadIncoming(silent) {
   const el = document.getElementById('incoming-list');
-  if (el) el.innerHTML = '<p style="color:var(--text-soft);font-size:13px;padding:20px">Yükleniyor...</p>';
+  if (el && !silent) el.innerHTML = '<p style="color:var(--text-soft);font-size:13px;padding:20px">Yükleniyor...</p>';
   try {
     const data = await api('GET', '/api/incoming');
+    const sig = (data.messages || []).map(m => m._id + (m.isRead ? 'r' : 'u')).join(',');
+    if (silent && sig === lastIncomingSig) return;   // değişiklik yoksa ekranı yeniden çizme
+    lastIncomingSig = sig;
     updateUnreadBadge(data.messages?.filter(m => !m.isRead).length || 0);
     if (!data.messages?.length) {
       el.innerHTML = '<p style="color:var(--text-soft);font-size:13px;padding:20px;text-align:center">📭 Henüz gelen mesaj yok</p>';
@@ -1063,11 +1068,23 @@ async function sendReply() {
 
 // Check unread count periodically
 setInterval(async () => {
+  if (document.hidden || !token) return;
   try {
     const data = await api('GET', '/api/incoming/unread-count');
     updateUnreadBadge(data.count || 0);
   } catch(e) {}
-}, 30000);
+}, 15000);
+
+// Otomatik yenileme: ilgili sayfa açıkken ve sekme görünürken her 10 sn
+function pageActive(id) { return document.getElementById('page-' + id)?.classList.contains('active'); }
+setInterval(() => {
+  if (document.hidden || !token) return;
+  if (pageActive('incoming')) loadIncoming(true);
+  else if (pageActive('logs')) loadLogs();
+}, 10000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && token) { if (pageActive('incoming')) loadIncoming(true); else if (pageActive('logs')) loadLogs(); }
+});
 
 
 let selectedContactIds = new Set();
