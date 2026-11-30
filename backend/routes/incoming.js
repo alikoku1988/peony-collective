@@ -4,6 +4,7 @@ const IncomingMessage = require('../models/IncomingMessage');
 const MessageStatus = require('../models/MessageStatus');
 const MessageLog = require('../models/MessageLog');
 const Contact = require('../models/Contact');
+const IncomingMedia = require('../models/IncomingMedia');
 const authMiddleware = require('../middleware/auth');
 const router = express.Router();
 
@@ -45,13 +46,24 @@ router.get('/thread/:phone', authMiddleware, async (req, res) => {
     const logs = await MessageLog.find({ _id: { $in: logIds } }, 'message templateName');
     const logBy = Object.fromEntries(logs.map(l => [String(l._id), l]));
     const items = [
-      ...ins.map(m => ({ id: m._id, dir: 'in', text: m.message || '—', at: m.createdAt })),
+      ...ins.map(m => ({ id: m._id, dir: 'in', text: m.message || '—', at: m.createdAt, type: m.type, media: m.hasMedia ? { mime: m.mediaMime, name: m.mediaName, caption: m.caption } : null })),
       ...outs.map(o => { const l = o.log && logBy[String(o.log)]; return { id: o._id, dir: 'out', text: o.text || (l ? (l.templateName ? `📋 Şablon: ${l.templateName}` + (l.message ? `\n${l.message}` : '') : l.message) : 'Mesaj'), at: o.createdAt, status: o.status, error: o.error }; })
     ].sort((a, b) => new Date(a.at) - new Date(b.at));
     await IncomingMessage.updateMany({ from: phone, isRead: false }, { isRead: true });
     const last = ins[ins.length - 1];
     const lastInAt = last ? last.createdAt : null;
     res.json({ phone, name: contact?.name || last?.name || phone, items, windowOpen: !!lastInAt && (Date.now() - new Date(lastInAt)) < 24 * 3600 * 1000, lastInAt });
+  } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
+});
+
+// Gelen medya dosyası (görsel/video/ses/belge)
+router.get('/media/:msgId', authMiddleware, async (req, res) => {
+  try {
+    const m = await IncomingMedia.findOne({ message: req.params.msgId });
+    if (!m) return res.status(404).json({ error: 'Medya bulunamadı' });
+    res.set('Content-Type', m.mime || 'application/octet-stream');
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.send(m.data);
   } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
 });
 

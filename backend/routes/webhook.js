@@ -4,6 +4,19 @@ const Contact = require('../models/Contact');
 const IncomingMessage = require('../models/IncomingMessage');
 const MessageStatus = require('../models/MessageStatus');
 const push = require('../utils/push');
+const axios = require('axios');
+const IncomingMedia = require('../models/IncomingMedia');
+
+// Medyayı Meta'dan indirip veritabanına kaydet (link kısa ömürlü)
+async function downloadMedia(msgDoc, mediaId, mime, filename) {
+  try {
+    const H = { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` };
+    const meta = await axios.get(`https://graph.facebook.com/v18.0/${mediaId}`, { headers: H });
+    const file = await axios.get(meta.data.url, { headers: H, responseType: 'arraybuffer', maxContentLength: 15 * 1024 * 1024 });
+    await IncomingMedia.create({ message: msgDoc._id, mediaId, mime: meta.data.mime_type || mime, filename, size: file.data.length, data: Buffer.from(file.data) });
+    await IncomingMessage.updateOne({ _id: msgDoc._id }, { hasMedia: true, mediaMime: meta.data.mime_type || mime });
+  } catch (e) { console.error('Media download error:', e.response?.data?.error?.message || e.message); }
+}
 
 const OPTOUT = ['dur', 'durdur', 'iptal', 'stop', 'unsubscribe', 'çık', 'çıkar', 'listeden çıkar', 'abonelikten çık', 'istemiyorum', 'mesaj istemiyorum'];
 const ORDER = { accepted: 0, sent: 1, delivered: 2, read: 3 };
@@ -74,6 +87,10 @@ router.post('/', async (req, res) => {
               else if (type === 'sticker') messageText = '🎨 Sticker';
               else messageText = `[${type}]`;
 
+              const mObj = ['image', 'video', 'audio', 'document', 'sticker'].includes(type) ? msg[type] : null;
+              const caption = mObj?.caption || '';
+              if (caption) messageText += ': ' + caption;
+
               // Abonelikten çıkma (opt-out) anahtar kelimeleri
               if (type === 'text') {
                 const norm = (msg.text?.body || '').toLocaleLowerCase('tr').replace(/[^\p{L}\p{N} ]/gu, '').trim();
@@ -89,7 +106,8 @@ router.post('/', async (req, res) => {
               // Save to DB (avoid duplicates)
               const existing = await IncomingMessage.findOne({ waMessageId });
               if (!existing) {
-                await IncomingMessage.create({ from, name, message: messageText, type, waMessageId });
+                const created = await IncomingMessage.create({ from, name, message: messageText, type, waMessageId, mediaId: mObj?.id, mediaMime: mObj?.mime_type, mediaName: mObj?.filename, caption });
+                if (mObj?.id) downloadMedia(created, mObj.id, mObj.mime_type, mObj.filename);
                 console.log(`📩 New message from ${name} (${from}): ${messageText}`);
                 push.sendToAll({ title: `💬 ${name}`, body: messageText.slice(0, 120), url: '/#incoming', tag: 'peony-incoming' }).catch(e => console.error('Push send error:', e.message));
               }

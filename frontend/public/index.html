@@ -158,6 +158,8 @@ tr:hover td { background:var(--blush); }
 .bubble.out{align-self:flex-end;background:var(--rose-light);border-bottom-right-radius:4px}
 .bubble .meta{font-size:10.5px;color:var(--text-soft);margin-top:3px;text-align:right}
 .bubble .err{font-size:11px;color:#dc2626;margin-top:3px}
+.chat-media{display:block;max-width:100%;max-height:340px;border-radius:10px;margin-bottom:4px;cursor:pointer;background:#f3e8ee;min-height:60px}
+.chat-file{display:block;color:var(--rose-dark);text-decoration:underline;margin-bottom:4px}
 .chat-day{align-self:center;font-size:11px;color:var(--text-soft);background:#fff;border-radius:10px;padding:2px 10px;margin:6px 0}
 .chat-note{margin-top:10px;padding:8px 12px;border-radius:10px;background:#fff7ed;color:#c2410c;font-size:12.5px}
 .chat-input{display:flex;gap:8px;margin-top:12px;align-items:flex-end}
@@ -1266,12 +1268,40 @@ async function loadChat(silent) {
     d.items.forEach(i => {
       const dd = fmtDay(i.at);
       if (dd !== day) { day = dd; html += `<div class="chat-day">${dd}</div>`; }
-      html += `<div class="bubble ${i.dir}">${esc(i.text)}<div class="meta">${fmtTime(i.at)}${i.dir === 'out' ? ' ' + (STATUS_TICK[i.status] || '') : ''}</div>${i.error ? `<div class="err">${esc(i.error)}</div>` : ''}</div>`;
+      const mediaHtml = i.media ? mediaTag(i) : '';
+      const txt = i.media ? esc(i.media.caption || '') : esc(i.text);
+      html += `<div class="bubble ${i.dir}">${mediaHtml}${txt}<div class="meta">${fmtTime(i.at)}${i.dir === 'out' ? ' ' + (STATUS_TICK[i.status] || '') : ''}</div>${i.error ? `<div class="err">${esc(i.error)}</div>` : ''}</div>`;
     });
     body.innerHTML = html || '<p style="color:var(--text-soft);font-size:13px;padding:20px;text-align:center">Henüz mesaj yok</p>';
+    hydrateMedia();
     if (!silent || atBottom) body.scrollTop = body.scrollHeight;
     if (!silent) updateUnreadBadge((await api('GET', '/api/incoming/unread-count')).count || 0);
   } catch (e) { if (!silent) toast('Sohbet yüklenemedi', 'error'); }
+}
+const mediaCache = {};
+function mediaTag(i) {
+  const m = i.media, mime = m.mime || '';
+  if (mime.startsWith('image/')) return `<img class="chat-media" data-mid="${i.id}" alt="Fotoğraf" onclick="openMedia('${i.id}')">`;
+  if (mime.startsWith('video/')) return `<video class="chat-media" data-mid="${i.id}" controls playsinline preload="metadata"></video>`;
+  if (mime.startsWith('audio/')) return `<audio data-mid="${i.id}" controls preload="none" style="max-width:100%"></audio>`;
+  return `<a class="chat-file" data-mid="${i.id}" data-name="${esc(m.name || 'dosya')}" href="#" onclick="return downloadMedia('${i.id}', this)">📄 ${esc(m.name || 'Dosya')}</a>`;
+}
+async function mediaUrl(id) {
+  if (mediaCache[id]) return mediaCache[id];
+  const res = await fetch(`/api/incoming/media/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error('yok');
+  return (mediaCache[id] = URL.createObjectURL(await res.blob()));
+}
+function hydrateMedia() {
+  document.querySelectorAll('#chat-body [data-mid]').forEach(el => {
+    if (el.tagName === 'A' || el.dataset.loaded) return; el.dataset.loaded = '1';
+    mediaUrl(el.dataset.mid).then(u => { el.src = u; }).catch(() => { el.outerHTML = '<span style="font-size:12px;color:var(--text-soft)">⚠️ Medya yüklenemedi</span>'; });
+  });
+}
+async function openMedia(id) { try { window.open(await mediaUrl(id), '_blank'); } catch (e) {} }
+async function downloadMedia(id, a) {
+  try { const u = await mediaUrl(id); const l = document.createElement('a'); l.href = u; l.download = a.dataset.name; l.click(); } catch (e) { toast('Dosya açılamadı', 'error'); }
+  return false;
 }
 async function sendChat() {
   const ta = document.getElementById('chat-text'), btn = document.getElementById('chat-send');
