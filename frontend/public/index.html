@@ -2,7 +2,14 @@
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#f43f8e">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Peony">
 <title>Peony Collective — WhatsApp Panel</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
@@ -213,7 +220,104 @@ tr:hover td { background:var(--blush); }
 @keyframes slideIn { from{transform:translateX(100%);opacity:0} to{transform:none;opacity:1} }
 
 /* RESPONSIVE */
-@media(max-width:900px) { .stats-grid{grid-template-columns:1fr 1fr} }
+/* ===== MOBİL UYUM ===== */
+.mobile-topbar, .sidebar-backdrop { display:none; }
+@media(max-width:900px) {
+  html { -webkit-text-size-adjust:100%; }
+  body { overflow-x:hidden; }
+  .mobile-topbar {
+    display:flex; align-items:center; gap:12px; position:fixed; top:0; left:0; right:0; z-index:90;
+    height:calc(56px + env(safe-area-inset-top)); padding:env(safe-area-inset-top) 12px 0;
+    background:rgba(255,255,255,0.96); backdrop-filter:blur(8px); border-bottom:1px solid var(--border);
+  }
+  .hamburger { width:44px; height:44px; border:none; background:var(--blush); border-radius:12px; font-size:20px; color:var(--rose-dark); cursor:pointer; }
+  .topbar-title { font-family:'Cormorant Garamond',serif; font-size:20px; font-weight:600; flex:1; }
+  .topbar-badge { background:var(--rose); color:#fff; border-radius:20px; padding:2px 9px; font-size:12px; font-weight:500; }
+  .sidebar { transform:translateX(-102%); transition:transform .25s ease; width:min(300px,86vw); box-shadow:none; padding-top:env(safe-area-inset-top); }
+  .sidebar.open { transform:none; box-shadow:0 0 60px rgba(0,0,0,.25); }
+  .sidebar-backdrop { position:fixed; inset:0; background:rgba(28,16,18,.4); z-index:95; backdrop-filter:blur(2px); }
+  .sidebar-backdrop.open { display:block; }
+  .sidebar { z-index:100; }
+  .nav-item { padding:14px 12px; font-size:15px; }
+  .main { margin-left:0; padding:calc(72px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom)); }
+  .page-header { margin-bottom:18px; }
+  .page-header h1 { font-size:26px; }
+  .page-header p { font-size:13px; }
+  .card { padding:16px; border-radius:14px; margin-bottom:14px; }
+  .card-header { flex-wrap:wrap; gap:10px; margin-bottom:14px; }
+  .card-header > div, .card-header > button { max-width:100%; }
+  .card-title { font-size:18px; }
+  .stats-grid { grid-template-columns:1fr 1fr; gap:10px; }
+  .stat-card { padding:16px; }
+  .stat-card .value { font-size:28px; }
+
+  /* Dokunma hedefleri + iOS yakınlaştırmasını önlemek için 16px yazı */
+  .btn { min-height:42px; padding:10px 16px; }
+  .btn-sm { min-height:38px; padding:8px 12px; font-size:13px; }
+  .input, .select, .textarea, .form-group input, .search-input-wrap input { font-size:16px; min-height:44px; }
+  .textarea { min-height:110px; }
+  .page-btn { width:40px; height:40px; }
+  .checkbox-item { padding:13px 14px; }
+  .checkbox-item input[type=checkbox], input[type=checkbox] { width:20px !important; height:20px !important; }
+
+  /* Çok sütunlu yerleşimler tek sütun */
+  .send-grid, .form-row.cols-2, .form-row.cols-3, .tpl-grid3 { grid-template-columns:1fr !important; }
+  .pick-row { grid-template-columns:24px minmax(0,1fr) 112px !important; }
+  .tpl-btn-row { grid-template-columns:1fr 1fr !important; }
+  .tpl-btn-row > :nth-child(3) { grid-column:1 / -1; }
+  .tpl-btn-row > button { grid-column:2; grid-row:1; justify-self:end; }
+  .tabs { overflow-x:auto; }
+
+  /* Kişi tablosu: kart görünümü */
+  #page-contacts .table-wrap thead { display:none; }
+  #contacts-table tr { display:grid; grid-template-columns:28px 1fr; column-gap:10px; padding:12px 4px; border-bottom:1px solid var(--border); }
+  #contacts-table td { display:block; border:none; padding:2px 0; background:none !important; }
+  #contacts-table td:nth-child(1) { grid-row:1 / span 4; align-self:start; padding-top:4px; }
+  #contacts-table td:nth-child(2) { grid-column:2; font-size:15px; }
+  #contacts-table td:nth-child(3) { grid-column:2; color:var(--text-mid); }
+  #contacts-table td:nth-child(4) { grid-column:2; }
+  #contacts-table td:nth-child(5) { display:none; }
+  #contacts-table td:nth-child(6) { grid-column:2; padding-top:8px; }
+  #bulk-action-bar { position:sticky; top:64px; z-index:5; }
+  #bulk-action-bar .btn { flex:1 1 auto; }
+
+  /* Araç çubukları: arama tam genişlik, düğmeler satırlara yayılsın */
+  .card-header > div[style*="display:flex"] { flex-wrap:wrap; width:100%; }
+  .card-header .search-input-wrap { width:100% !important; flex:1 1 100%; }
+  .card-header .select { width:100% !important; flex:1 1 100%; }
+  .card-header .btn { flex:1 1 calc(50% - 8px); white-space:nowrap; }
+  #page-incoming .card-header > div > span:not(#unread-badge) { flex:1 1 100%; text-align:center; order:5; }
+  #page-incoming .card-header .btn { font-size:12.5px; white-space:normal; line-height:1.25; }
+  #incoming-list .btn { min-height:34px; padding:6px 10px; font-size:12px; }
+
+  /* Şablon tablosu: sığsın (dil sütunu gizli) */
+  #templates-list .table-wrap table { min-width:0; }
+  #templates-list th:nth-child(3), #templates-list td:nth-child(3) { display:none; }
+
+  /* Diğer tablolar: yatay kaydırma */
+  .table-wrap { margin:0 -4px; -webkit-overflow-scrolling:touch; }
+  .table-wrap table { min-width:560px; }
+  td, th { padding:10px 10px; }
+
+  /* Gelen mesajlar kenarlara taşmasın */
+  #incoming-list > div { margin:0 -16px !important; padding:14px 16px !important; }
+
+  /* Pencereler: alttan açılan sayfa */
+  .modal-overlay { align-items:flex-end; }
+  .modal { width:100% !important; max-width:100vw !important; max-height:92vh !important; border-radius:22px 22px 0 0; padding:22px 16px calc(18px + env(safe-area-inset-bottom)); }
+  .modal h2 { font-size:21px; margin-bottom:14px; }
+  .modal-actions { flex-wrap:wrap; }
+  .modal-actions .btn { flex:1 1 auto; }
+
+  /* Giriş ekranı */
+  .login-card { width:calc(100% - 32px); padding:36px 22px; border-radius:20px; }
+  #login-screen { padding:16px 0; }
+
+  .toast-container { left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); }
+  .toast { width:100%; }
+}
+@media(max-width:380px) { .stats-grid { grid-template-columns:1fr; } .pick-row { grid-template-columns:24px minmax(0,1fr) 96px !important; } }
+
 </style>
 </head>
 <body>
@@ -241,6 +345,12 @@ tr:hover td { background:var(--blush); }
 
 <!-- APP -->
 <div id="app">
+  <div class="mobile-topbar">
+    <button class="hamburger" onclick="toggleSidebar()" aria-label="Menü">☰</button>
+    <div class="topbar-title">🌸 Peony Collective</div>
+    <span id="topbar-badge" class="topbar-badge" style="display:none">0</span>
+  </div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="toggleSidebar(false)"></div>
   <!-- SIDEBAR -->
   <div class="sidebar">
     <div class="sidebar-header">
@@ -421,7 +531,7 @@ tr:hover td { background:var(--blush); }
         <h1>Toplu Gönderim</h1>
         <p>15-25 saniye aralıklarla güvenli mesaj gönderimi</p>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
+      <div class="send-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
         <div>
           <div class="card">
             <div class="card-title" style="margin-bottom:20px">Mesaj Ayarları</div>
@@ -722,7 +832,7 @@ tr:hover td { background:var(--blush); }
   <div class="modal" style="max-width:620px;max-height:90vh;overflow:auto">
     <h2>📝 Yeni Şablon</h2>
     <p style="font-size:12px;color:var(--text-soft);margin-bottom:14px">Şablon Meta'ya onaya gönderilir (dakikalar–saatler sürebilir). Onaylanana kadar gönderimde kullanılamaz.</p>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px">
+    <div class="tpl-grid3" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px">
       <div><label class="form-label">Ad (küçük harf, _)</label><input class="input" id="tpl-name" placeholder="kasim_kampanya"></div>
       <div><label class="form-label">Kategori</label><select class="select" id="tpl-category"><option value="MARKETING">Pazarlama</option><option value="UTILITY">Hizmet/Bilgilendirme</option></select></div>
       <div><label class="form-label">Dil</label><select class="select" id="tpl-lang"><option value="tr">Türkçe</option><option value="en">English</option></select></div>
@@ -980,7 +1090,15 @@ if (token) {
 }
 
 // ========== NAVIGATION ==========
+function toggleSidebar(force) {
+  const sb = document.querySelector('.sidebar'), bd = document.getElementById('sidebar-backdrop');
+  const open = typeof force === 'boolean' ? force : !sb.classList.contains('open');
+  sb.classList.toggle('open', open); bd.classList.toggle('open', open);
+}
+
 function showPage(page) {
+  toggleSidebar(false);
+  window.scrollTo(0, 0);
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById(`page-${page}`).classList.add('active');
@@ -1084,6 +1202,7 @@ function updateUnreadBadge(count) {
   const navBadge = document.getElementById('nav-unread-badge');
   if (badge) { badge.textContent = count; badge.style.display = count > 0 ? 'inline' : 'none'; }
   if (navBadge) { navBadge.textContent = count; navBadge.style.display = count > 0 ? 'inline' : 'none'; }
+  const tb = document.getElementById('topbar-badge'); if (tb) { tb.textContent = count; tb.style.display = count > 0 ? 'inline' : 'none'; }
   document.title = (count > 0 ? `(${count}) ` : '') + 'Peony Collective — WhatsApp Panel';
 }
 
@@ -1595,7 +1714,7 @@ async function loadContactCheckboxes(search = '') {
   const data = await api('GET', `/api/contacts?limit=100&search=${encodeURIComponent(search)}`);
   allContacts = data.contacts || [];
   document.getElementById('contact-checkboxes').innerHTML = allContacts.map(c => `
-    <label class="checkbox-item" style="display:grid;grid-template-columns:20px minmax(0,1fr) 150px;align-items:center;gap:10px">
+    <label class="checkbox-item pick-row" style="display:grid;grid-template-columns:20px minmax(0,1fr) 150px;align-items:center;gap:10px">
       <input type="checkbox" value="${c._id}" name="send-contact">
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</span>
       <span style="color:var(--text-soft);font-size:13px;font-family:monospace">${esc(c.phone)}</span>
@@ -2053,7 +2172,7 @@ function addTplButton() {
   const box = document.getElementById('tpl-buttons');
   if (box.children.length >= 3) return;
   const d = document.createElement('div');
-  d.style.cssText = 'display:grid;grid-template-columns:150px 1fr 1fr 32px;gap:6px;margin-bottom:6px';
+  d.className = 'tpl-btn-row'; d.style.cssText = 'display:grid;grid-template-columns:150px 1fr 1fr 32px;gap:6px;margin-bottom:6px';
   d.innerHTML = `<select class="select"><option value="QUICK_REPLY">Hızlı yanıt</option><option value="URL">Web sitesi</option><option value="PHONE_NUMBER">Ara</option></select>
     <input class="input" placeholder="Düğme yazısı" maxlength="25">
     <input class="input" placeholder="URL / telefon (hızlı yanıtta boş)">
@@ -2208,6 +2327,7 @@ function toast(msg, type = 'info') {
   container.appendChild(el);
   setTimeout(() => el.remove(), 3500);
 }
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 </script>
 </body>
 </html>
