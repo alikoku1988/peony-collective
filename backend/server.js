@@ -13,6 +13,7 @@ const templateRoutes = require('./routes/templates');
 const webhookRoutes = require('./routes/webhook');
 const scheduledRoutes = require('./routes/scheduled');
 const incomingRoutes = require('./routes/incoming');
+const pushRoutes = require('./routes/push');
 
 const app = express();
 
@@ -31,6 +32,7 @@ app.use('/api/messages', messageRoutes);
 app.use('/api/templates', templateRoutes);
 app.use('/api/scheduled', scheduledRoutes);
 app.use('/api/incoming', incomingRoutes);
+app.use('/api/push', pushRoutes);
 app.use('/webhook', webhookRoutes);
 
 // Catch-all: serve frontend

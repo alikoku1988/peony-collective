@@ -744,6 +744,7 @@ tr:hover td { background:var(--blush); }
           <div style="display:flex;gap:8px">
             <button class="btn btn-outline btn-sm" onclick="markAllRead()">✓ Tümünü Okundu İşaretle</button>
             <button class="btn btn-outline btn-sm" id="notif-sound-btn" onclick="toggleSound()">🔊 Ses: açık</button>
+            <button class="btn btn-outline btn-sm" id="push-btn" onclick="togglePush()">📲 Telefon push: kapalı</button>
             <button class="btn btn-outline btn-sm" id="notif-browser-btn" onclick="toggleBrowserNotif()">🔕 Bildirim: kapalı</button>
             <span style="font-size:12px;color:var(--text-soft);margin:0 8px">🔄 Otomatik yenileniyor (10 sn)</span>
             <button class="btn btn-outline btn-sm" onclick="loadIncoming()">Şimdi yenile</button>
@@ -1363,6 +1364,42 @@ async function toggleBrowserNotif() {
   updateNotifButtons();
 }
 document.addEventListener('DOMContentLoaded', updateNotifButtons);
+
+// ===== Web Push (uygulama kapalıyken bildirim) =====
+function b64ToUint8(b) { const p = '='.repeat((4 - b.length % 4) % 4); const r = atob((b + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map(c => c.charCodeAt(0))); }
+async function pushSub() { try { const reg = await navigator.serviceWorker.ready; return await reg.pushManager.getSubscription(); } catch (e) { return null; } }
+async function updatePushButton() {
+  const b = document.getElementById('push-btn'); if (!b) return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) { b.textContent = '📲 Telefon push: desteklenmiyor'; return; }
+  const s = await pushSub();
+  b.textContent = s ? '📲 Telefon push: açık' : '📲 Telefon push: kapalı';
+  b.classList.toggle('btn-primary', !!s);
+}
+async function togglePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    toast(/iPhone|iPad/.test(navigator.userAgent) ? 'iPhone\'da önce Paylaş → "Ana Ekrana Ekle" ile uygulamayı kurun, sonra bu düğmeyi kullanın' : 'Bu tarayıcı push bildirimini desteklemiyor', 'error'); return;
+  }
+  const existing = await pushSub();
+  if (existing) {
+    await api('POST', '/api/push/unsubscribe', { endpoint: existing.endpoint }).catch(() => {});
+    await existing.unsubscribe(); toast('Push bildirimleri kapatıldı'); updatePushButton(); return;
+  }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { toast('Bildirim izni verilmedi', 'error'); return; }
+  try {
+    const { key } = await api('GET', '/api/push/public-key');
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToUint8(key) });
+    const r = await api('POST', '/api/push/subscribe', { subscription: sub.toJSON() });
+    if (r.error) throw new Error(r.error);
+    await api('POST', '/api/push/test');
+    toast('Push açıldı 🌸 Test bildirimi gönderildi');
+  } catch (e) { toast('Push açılamadı: ' + e.message, 'error'); }
+  updatePushButton();
+}
+document.addEventListener('DOMContentLoaded', () => setTimeout(updatePushButton, 1500));
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'open-incoming' && token) showPage('incoming'); });
+window.addEventListener('load', () => { if (location.hash === '#incoming') setTimeout(() => { if (token) showPage('incoming'); }, 800); });
 
 // Otomatik yenileme: ilgili sayfa açıkken ve sekme görünürken her 10 sn
 function pageActive(id) { return document.getElementById('page-' + id)?.classList.contains('active'); }

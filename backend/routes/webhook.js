@@ -3,6 +3,7 @@ const router = express.Router();
 const Contact = require('../models/Contact');
 const IncomingMessage = require('../models/IncomingMessage');
 const MessageStatus = require('../models/MessageStatus');
+const push = require('../utils/push');
 
 const OPTOUT = ['dur', 'durdur', 'iptal', 'stop', 'unsubscribe', 'çık', 'çıkar', 'listeden çıkar', 'abonelikten çık', 'istemiyorum', 'mesaj istemiyorum'];
 const ORDER = { accepted: 0, sent: 1, delivered: 2, read: 3 };
@@ -90,6 +91,7 @@ router.post('/', async (req, res) => {
               if (!existing) {
                 await IncomingMessage.create({ from, name, message: messageText, type, waMessageId });
                 console.log(`📩 New message from ${name} (${from}): ${messageText}`);
+                push.sendToAll({ title: `💬 ${name}`, body: messageText.slice(0, 120), url: '/#incoming', tag: 'peony-incoming' }).catch(e => console.error('Push send error:', e.message));
               }
             }
           }
