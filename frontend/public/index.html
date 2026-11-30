@@ -1125,22 +1125,56 @@ async function sendReply() {
 
 // ========== BİLDİRİMLER (ses + tarayıcı) ==========
 let seenIncoming = null;          // null = ilk kontrol (sessiz)
-let notifSound = true, notifBrowser = false;
-try { notifSound = localStorage.getItem('peony_notif_sound') !== '0'; notifBrowser = localStorage.getItem('peony_notif_browser') === '1'; } catch(e) {}
+let soundMode = 'voice', notifBrowser = false;   // voice = zil + sesli uyarı, chime = sadece zil, off = sessiz
+try { soundMode = localStorage.getItem('peony_sound_mode') || 'voice'; notifBrowser = localStorage.getItem('peony_notif_browser') === '1'; } catch(e) {}
 
-function beep() {
+let audioCtx = null;
+function getAudio() {
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AC(), o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(880, ctx.currentTime); o.frequency.setValueAtTime(1175, ctx.currentTime + 0.12);
-    g.gain.setValueAtTime(0.0001, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
-    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.5);
-    setTimeout(() => ctx.close(), 700);
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch(e) {}
+  return audioCtx;
+}
+// Sayfada ilk tıklama/dokunmada sesi etkinleştir (tarayıcı kuralı)
+['click', 'touchstart', 'keydown'].forEach(ev => document.addEventListener(ev, () => getAudio(), { once: true, passive: true }));
+
+// Net, yüksek ve ayırt edilebilir üç notalı zil
+function chime() {
+  const ctx = getAudio(); if (!ctx) return Promise.resolve();
+  const notes = [659.25, 783.99, 1046.5], t0 = ctx.currentTime + 0.02;
+  notes.forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = t0 + i * 0.16;
+    o.type = 'triangle'; o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.7, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.55);
+  });
+  return new Promise(r => setTimeout(r, 650));
+}
+
+function speak(text) {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'tr-TR'; u.rate = 0.95; u.volume = 1; u.pitch = 1;
+    const v = (speechSynthesis.getVoices() || []).find(x => x.lang && x.lang.toLowerCase().startsWith('tr'));
+    if (v) u.voice = v;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
   } catch(e) {}
 }
 
+async function playAlert(count) {
+  if (soundMode === 'off') return;
+  await chime();
+  if (soundMode === 'voice') speak(count > 1 ? `${count} yeni WhatsApp mesajınız var` : 'WhatsApp mesajınız var');
+}
+if ('speechSynthesis' in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
+
 function notifyNew(msgs) {
-  if (notifSound) beep();
+  playAlert(msgs.length);
+  flashTitle(msgs.length);
+  toast(msgs.length > 1 ? `${msgs.length} yeni mesaj` : `💬 ${msgs[0].name || msgs[0].from}: ${(msgs[0].message || '').slice(0, 60)}`, 'success');
   if (notifBrowser && 'Notification' in window && Notification.permission === 'granted') {
     const m = msgs[0];
     const title = msgs.length > 1 ? `${msgs.length} yeni mesaj` : `💬 ${m.name || m.from}`;
@@ -1172,17 +1206,31 @@ async function pollIncoming() {
 setInterval(pollIncoming, 10000);
 setTimeout(pollIncoming, 2500);
 
+const SOUND_LABEL = { voice: '🗣️ Ses: "WhatsApp mesajınız var"', chime: '🔔 Ses: sadece zil', off: '🔇 Ses: kapalı' };
 function updateNotifButtons() {
   const sb = document.getElementById('notif-sound-btn'), bb = document.getElementById('notif-browser-btn');
-  if (sb) sb.textContent = notifSound ? '🔊 Ses: açık' : '🔇 Ses: kapalı';
+  if (sb) sb.textContent = SOUND_LABEL[soundMode];
   if (bb) bb.textContent = notifBrowser ? '🔔 Bildirim: açık' : '🔕 Bildirim: kapalı';
 }
 function toggleSound() {
-  notifSound = !notifSound;
-  try { localStorage.setItem('peony_notif_sound', notifSound ? '1' : '0'); } catch(e) {}
-  if (notifSound) beep();           // kullanıcı etkileşimi ile sesi de etkinleştirir
+  soundMode = soundMode === 'voice' ? 'chime' : soundMode === 'chime' ? 'off' : 'voice';
+  try { localStorage.setItem('peony_sound_mode', soundMode); } catch(e) {}
   updateNotifButtons();
+  playAlert(1);   // seçilen sesi hemen dinlet
 }
+
+// Yeni mesajda sekme başlığını yanıp söndür (sekme arka plandayken fark edilsin)
+let titleTimer = null;
+function flashTitle(n) {
+  if (!document.hidden) return;
+  clearInterval(titleTimer);
+  const base = 'Peony Collective — WhatsApp Panel';
+  let on = false;
+  titleTimer = setInterval(() => { document.title = on ? base : `💬 ${n} yeni mesaj!`; on = !on; }, 1000);
+  const stop = () => { if (!document.hidden) { clearInterval(titleTimer); document.removeEventListener('visibilitychange', stop); updateUnreadBadgeTitle(); } };
+  document.addEventListener('visibilitychange', stop);
+}
+function updateUnreadBadgeTitle() { const c = parseInt(document.getElementById('nav-unread-badge')?.textContent || '0', 10) || 0; document.title = (c > 0 ? `(${c}) ` : '') + 'Peony Collective — WhatsApp Panel'; }
 async function toggleBrowserNotif() {
   if (!('Notification' in window)) { toast('Bu tarayıcı bildirimleri desteklemiyor', 'error'); return; }
   if (notifBrowser) { notifBrowser = false; }
