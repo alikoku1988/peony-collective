@@ -181,9 +181,10 @@ router.post('/import', authMiddleware, upload.single('file'), async (req, res) =
     };
     for (const r of a.rows) {
       try {
-        const update = { name: r.name, phone: r.phone };
+        const update = { phone: r.phone };
         if (r.email) update.email = r.email;
-        const c = await Contact.findOneAndUpdate({ phone: r.phone }, update, { upsert: true, new: true });
+        const op = r.name === 'İsimsiz' ? { $set: update, $setOnInsert: { name: r.name } } : { $set: { ...update, name: r.name } };   // adı olmayan satır mevcut ismi ezmesin
+        const c = await Contact.findOneAndUpdate({ phone: r.phone }, op, { upsert: true, new: true });
         const gName = r.group || defaultGroup;
         if (gName) {
           const g = await getGroup(gName);
