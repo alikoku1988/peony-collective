@@ -1,8 +1,72 @@
 const express = require('express');
 const axios = require('axios');
 const IncomingMessage = require('../models/IncomingMessage');
+const MessageStatus = require('../models/MessageStatus');
+const MessageLog = require('../models/MessageLog');
+const Contact = require('../models/Contact');
 const authMiddleware = require('../middleware/auth');
 const router = express.Router();
+
+// Sohbet listesi: kişi başına tek satır
+router.get('/threads', authMiddleware, async (req, res) => {
+  try {
+    const agg = await IncomingMessage.aggregate([
+      { $sort: { createdAt: -1 } },
+      { $group: { _id: '$from', name: { $first: '$name' }, last: { $first: '$message' }, lastAt: { $first: '$createdAt' },
+                  unread: { $sum: { $cond: [{ $eq: ['$isRead', false] }, 1, 0] } }, count: { $sum: 1 } } },
+      { $sort: { lastAt: -1 } }, { $limit: 300 }
+    ]);
+    const phones = agg.map(a => a._id);
+    const contacts = await Contact.find({ phone: { $in: phones } }, 'name phone');
+    const cname = Object.fromEntries(contacts.map(c => [c.phone, c.name]));
+    // Son giden mesaj bu kişiye daha yeniyse onu özet olarak göster
+    const outs = await MessageStatus.aggregate([
+      { $match: { phone: { $in: phones } } }, { $sort: { createdAt: -1 } },
+      { $group: { _id: '$phone', at: { $first: '$createdAt' }, text: { $first: '$text' }, log: { $first: '$log' } } }
+    ]);
+    const outBy = Object.fromEntries(outs.map(o => [o._id, o]));
+    res.json({ threads: agg.map(a => {
+      const o = outBy[a._id]; const outNewer = o && o.at > a.lastAt;
+      return { phone: a._id, name: cname[a._id] || a.name, last: outNewer ? '↗ ' + (o.text || 'Şablon mesajı') : a.last, lastAt: outNewer ? o.at : a.lastAt, unread: a.unread, count: a.count };
+    }).sort((x, y) => new Date(y.lastAt) - new Date(x.lastAt)) });
+  } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
+});
+
+// Tek kişinin tüm yazışması (gelen + giden), eskiden yeniye
+router.get('/thread/:phone', authMiddleware, async (req, res) => {
+  try {
+    const phone = req.params.phone;
+    const [ins, outs, contact] = await Promise.all([
+      IncomingMessage.find({ from: phone }).sort({ createdAt: 1 }).limit(500),
+      MessageStatus.find({ phone }).sort({ createdAt: 1 }).limit(500),
+      Contact.findOne({ phone }, 'name')
+    ]);
+    const logIds = [...new Set(outs.filter(o => !o.text && o.log).map(o => String(o.log)))];
+    const logs = await MessageLog.find({ _id: { $in: logIds } }, 'message templateName');
+    const logBy = Object.fromEntries(logs.map(l => [String(l._id), l]));
+    const items = [
+      ...ins.map(m => ({ id: m._id, dir: 'in', text: m.message || '—', at: m.createdAt })),
+      ...outs.map(o => { const l = o.log && logBy[String(o.log)]; return { id: o._id, dir: 'out', text: o.text || (l ? (l.templateName ? `📋 Şablon: ${l.templateName}` + (l.message ? `\n${l.message}` : '') : l.message) : 'Mesaj'), at: o.createdAt, status: o.status, error: o.error }; })
+    ].sort((a, b) => new Date(a.at) - new Date(b.at));
+    await IncomingMessage.updateMany({ from: phone, isRead: false }, { isRead: true });
+    const last = ins[ins.length - 1];
+    const lastInAt = last ? last.createdAt : null;
+    res.json({ phone, name: contact?.name || last?.name || phone, items, windowOpen: !!lastInAt && (Date.now() - new Date(lastInAt)) < 24 * 3600 * 1000, lastInAt });
+  } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
+});
+
+// Sohbetten serbest metin gönder
+router.post('/thread/:phone/send', authMiddleware, async (req, res) => {
+  try {
+    const phone = req.params.phone; const message = (req.body.message || '').trim();
+    if (!message) return res.status(400).json({ error: 'Mesaj boş' });
+    const r = await axios.post(`https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
+      { messaging_product: 'whatsapp', to: phone, type: 'text', text: { body: message } },
+      { headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } });
+    const doc = await MessageStatus.create({ waMessageId: r.data?.messages?.[0]?.id, phone, text: message, status: 'accepted' });
+    res.json({ success: true, id: doc._id });
+  } catch (e) { res.status(500).json({ error: e.response?.data?.error?.message || 'Gönderilemedi' }); }
+});
 
 // Get all incoming messages
 router.get('/', authMiddleware, async (req, res) => {
