@@ -11,16 +11,41 @@ const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 const MessageStatus = require('../models/MessageStatus');
+const TemplateMedia = require('../models/TemplateMedia');
 const { normalizePhone } = require('../utils/phone');
 
-function buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId }) {
+const MAX_STORE = 15 * 1024 * 1024;
+const fmtFromMime = (mime = '') => mime.startsWith('video/') ? 'video' : mime === 'application/pdf' ? 'document' : 'image';
+
+async function uploadToWhatsApp(buffer, mime, filename) {
+  const form = new FormData();
+  form.append('file', buffer, { filename, contentType: mime });
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', mime);
+  const r = await axios.post(`https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/media`, form, {
+    headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`, ...form.getHeaders() }, maxBodyLength: Infinity
+  });
+  return r.data.id;
+}
+
+// Medya kimliği verilmediyse şablon için saklanan dosyayı yükleyip yeni kimlik üret
+async function resolveMedia({ messageType, templateName, mediaId, headerFormat }) {
+  if (messageType !== 'template') return {};
+  if (mediaId) return { mediaId, headerFormat: (headerFormat || 'IMAGE').toLowerCase() };
+  const stored = await TemplateMedia.findOne({ templateName }).sort({ createdAt: -1 });
+  if (!stored) return {};
+  const id = await uploadToWhatsApp(stored.data, stored.mime, stored.filename || 'media');
+  return { mediaId: id, headerFormat: fmtFromMime(stored.mime) };
+}
+
+function buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId, headerFormat }) {
   if (messageType === 'template') {
     return {
       messaging_product: 'whatsapp', to: phone, type: 'template',
       template: {
         name: templateName,
         language: { code: templateLanguage || 'tr' },
-        ...(mediaId ? { components: [{ type: 'header', parameters: [{ type: 'image', image: { id: mediaId } }] }] } : {})
+        ...(mediaId ? { components: [{ type: 'header', parameters: [{ type: (headerFormat || 'image'), [(headerFormat || 'image')]: { id: mediaId } }] }] } : {})
       }
     };
   }
@@ -43,7 +68,8 @@ router.post('/test', authMiddleware, async (req, res) => {
     if (!n.valid) return res.status(400).json({ error: 'Geçersiz numara: ' + n.reason });
     if (req.body.messageType === 'text' && !req.body.message) return res.status(400).json({ error: 'Mesaj boş' });
     if (req.body.messageType === 'template' && !req.body.templateName) return res.status(400).json({ error: 'Şablon seçilmedi' });
-    const waId = await sendToWhatsApp(buildPayload(n.phone, req.body));
+    const media = await resolveMedia(req.body);
+    const waId = await sendToWhatsApp(buildPayload(n.phone, { ...req.body, ...media }));
     await MessageStatus.create({ waMessageId: waId, name: 'TEST', phone: n.phone });
     res.json({ success: true, phone: n.phone, waMessageId: waId });
   } catch (e) {
@@ -83,27 +109,17 @@ router.post('/upload-media', authMiddleware, upload.single('file'), async (req, 
   try {
     if (!req.file) return res.status(400).json({ error: 'Dosya bulunamadı' });
 
-    const form = new FormData();
-    form.append('file', req.file.buffer, {
-      filename: req.file.originalname,
-      contentType: req.file.mimetype
-    });
-    form.append('messaging_product', 'whatsapp');
-    form.append('type', req.file.mimetype);
-
-    const response = await axios.post(
-      `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/media`,
-      form,
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`,
-          ...form.getHeaders()
-        }
-      }
-    );
-
-    console.log('✅ Media uploaded:', response.data);
-    res.json(response.data);
+    const id = await uploadToWhatsApp(req.file.buffer, req.file.mimetype, req.file.originalname);
+    console.log('✅ Media uploaded:', id);
+    // Şablon adı verildiyse dosyayı sakla: bir sonraki gönderimde tekrar yüklemek gerekmez
+    let saved = false;
+    const tn = (req.body.templateName || '').trim();
+    if (tn && req.file.size <= MAX_STORE) {
+      await TemplateMedia.deleteMany({ templateName: tn });
+      await TemplateMedia.create({ templateName: tn, mime: req.file.mimetype, filename: req.file.originalname, size: req.file.size, data: req.file.buffer });
+      saved = true;
+    }
+    res.json({ id, saved });
   } catch (e) {
     console.error('Media upload error:', e.response?.data || e.message);
     res.status(500).json({ error: e.response?.data?.error?.message || 'Görsel yüklenemedi' });
@@ -153,7 +169,8 @@ router.post('/bulk/:logId/stop', authMiddleware, (req, res) => {
 
 // Send bulk message with SSE progress
 router.post('/bulk', authMiddleware, async (req, res) => {
-  const { message, contactIds, groupIds, messageType, templateName, templateLanguage, mediaId } = req.body;
+  const { message, contactIds, groupIds, messageType, templateName, templateLanguage, headerFormat } = req.body;
+  let mediaId = req.body.mediaId;
 
   console.log('📤 Bulk send request:', { messageType, templateName, mediaId, contactIds: contactIds?.length, groupIds: groupIds?.length });
 
@@ -170,6 +187,9 @@ router.post('/bulk', authMiddleware, async (req, res) => {
   try {
     const r = await resolveRecipients(contactIds, groupIds);
     const contacts = [...r.sendable, ...r.invalid];
+    let hdr = {};
+    try { hdr = await resolveMedia({ messageType, templateName, mediaId, headerFormat }); }
+    catch (e) { send({ type: 'error', message: 'Medya yüklenemedi: ' + (e.response?.data?.error?.message || e.message) }); return res.end(); }
 
     if (!contacts.length) {
       send({ type: 'error', message: r.optedOut.length ? 'Seçilen kişilerin hepsi listeden çıkmış' : 'Kişi bulunamadı' });
@@ -196,7 +216,7 @@ router.post('/bulk', authMiddleware, async (req, res) => {
 
       try {
         if (!n.valid) throw new Error('Geçersiz numara: ' + n.reason);
-        const waId = await sendToWhatsApp(buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId }));
+        const waId = await sendToWhatsApp(buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId: hdr.mediaId, headerFormat: hdr.headerFormat }));
         await MessageStatus.create({ waMessageId: waId, log: log._id, contact: contact._id, name: contact.name, phone });
         console.log(`✅ Accepted for ${phone} (${waId})`);
         sent++;

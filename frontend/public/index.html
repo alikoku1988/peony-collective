@@ -1649,7 +1649,17 @@ function showTemplatePreview(template) {
 function detectAndShowHeader(template) {
   const header = template.components?.find(c => c.type === 'HEADER');
   hideTemplateHeader();
+  templateMediaStored = false;
   if (!header) return;
+  if (['IMAGE','VIDEO','DOCUMENT'].includes(header.format)) {
+    api('GET', `/api/templates/${encodeURIComponent(template.name)}/media`).then(d => {
+      if (!d.stored) return;
+      templateMediaStored = true;
+      const id = header.format === 'IMAGE' ? 'image-upload-status' : header.format === 'VIDEO' ? 'video-upload-status' : 'doc-upload-status';
+      const el = document.getElementById(id);
+      if (el && !el.textContent) { el.textContent = `✅ Kayıtlı medya kullanılacak (${d.filename || 'dosya'}). Değiştirmek için yeni dosya seçin.`; el.style.color = '#16a34a'; }
+    }).catch(() => {});
+  }
 
   document.getElementById('template-header-section').style.display = 'block';
   const format = header.format;
@@ -1715,6 +1725,20 @@ function clearTemplateImage() {
   document.getElementById('image-upload-status').textContent = '';
 }
 
+let templateMediaStored = false;
+function selectedMediaFile() {
+  return document.getElementById('template-image-input')?.files[0] || document.getElementById('template-video-input')?.files[0] || document.getElementById('template-doc-input')?.files[0] || null;
+}
+// Başlıklı şablon için medya hazırla: yeni dosya seçildiyse yükle, değilse saklı olanı sunucuda kullan
+async function prepareTemplateMedia() {
+  const header = currentTemplateData?.components?.find(c => c.type === 'HEADER');
+  if (!(header && ['IMAGE','VIDEO','DOCUMENT'].includes(header.format))) return { ok: true };
+  if (!selectedMediaFile() && templateMediaStored) return { ok: true, mediaId: null, headerFormat: header.format };
+  const id = await uploadTemplateMedia();
+  if (!id) return { ok: false };
+  return { ok: true, mediaId: id, headerFormat: header.format };
+}
+
 async function uploadTemplateMedia() {
   // Detect which file is selected
   const imageFile = document.getElementById('template-image-input')?.files[0];
@@ -1730,6 +1754,7 @@ async function uploadTemplateMedia() {
   try {
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('templateName', document.getElementById('send-template-input')?.value || document.getElementById('send-template-select')?.value || '');
     const res = await fetch(`${API}/api/messages/upload-media`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
@@ -1738,7 +1763,8 @@ async function uploadTemplateMedia() {
     const data = await res.json();
     if (data.error) throw new Error(data.error);
     uploadedMediaId = data.id;
-    if (statusEl) { statusEl.textContent = '✅ Yüklendi'; statusEl.style.color = '#16a34a'; }
+    if (statusEl) { statusEl.textContent = data.saved ? '✅ Yüklendi ve bu şablon için kaydedildi (bir daha sormayacak)' : '✅ Yüklendi'; statusEl.style.color = '#16a34a'; }
+    if (data.saved) templateMediaStored = true;
     return data.id;
   } catch(e) {
     if (statusEl) { statusEl.textContent = `❌ ${e.message}`; statusEl.style.color = '#dc2626'; }
@@ -1757,15 +1783,13 @@ async function sendTest() {
   const phone = prompt('Test mesajı hangi numaraya gitsin? (kendi WhatsApp numaranız)', last);
   if (!phone) return;
   try { localStorage.setItem('peony_test_phone', phone); } catch(e) {}
-  let mediaId = null;
+  let mediaId = null, headerFormat = null;
   if (sendMode === 'template') {
-    const header = currentTemplateData?.components?.find(c => c.type === 'HEADER');
-    if (header && ['IMAGE','VIDEO','DOCUMENT'].includes(header?.format)) {
-      mediaId = await uploadTemplateMedia();
-      if (!mediaId) { toast('Medya yüklenemedi', 'error'); return; }
-    }
+    const m = await prepareTemplateMedia();
+    if (!m.ok) { toast('Medya yüklenemedi', 'error'); return; }
+    mediaId = m.mediaId; headerFormat = m.headerFormat;
   }
-  const d = await api('POST', '/api/messages/test', { phone, messageType: sendMode, message, templateName, templateLanguage, mediaId });
+  const d = await api('POST', '/api/messages/test', { phone, messageType: sendMode, message, templateName, templateLanguage, mediaId, headerFormat });
   if (d.error) { toast(d.error, 'error'); return; }
   toast(`Test gönderildi → ${d.phone}. Birkaç saniye içinde WhatsApp'ınıza düşmeli.`, 'success');
 }
@@ -1781,15 +1805,12 @@ async function runBulkSend() {
   if (sendMode === 'text' && !message) { toast('Mesaj yazın', 'error'); return; }
   if (sendMode === 'template' && !templateName) { toast('Şablon seçin', 'error'); return; }
 
-  // Upload media if selected
-  let mediaId = null;
+  // Medya: yeni dosya seçildiyse yükle, yoksa şablon için saklı olanı kullan
+  let mediaId = null, headerFormat = null;
   if (sendMode === 'template') {
-    const header = currentTemplateData?.components?.find(c => c.type === 'HEADER');
-    const hasMediaHeader = header && ['IMAGE','VIDEO','DOCUMENT'].includes(header?.format);
-    if (hasMediaHeader) {
-      mediaId = await uploadTemplateMedia();
-      if (!mediaId) { toast('Medya yüklenemedi, lütfen tekrar deneyin', 'error'); return; }
-    }
+    const m = await prepareTemplateMedia();
+    if (!m.ok) { toast('Medya yüklenemedi, lütfen tekrar deneyin', 'error'); return; }
+    mediaId = m.mediaId; headerFormat = m.headerFormat;
   }
 
   document.getElementById('send-progress-card').style.display = 'block';
@@ -1799,7 +1820,7 @@ async function runBulkSend() {
   document.getElementById('prog-sent').textContent = '0';
   document.getElementById('prog-failed').textContent = '0';
 
-  const body = { message, groupIds, contactIds, messageType: sendMode, templateName, templateLanguage, mediaId };
+  const body = { message, groupIds, contactIds, messageType: sendMode, templateName, templateLanguage, mediaId, headerFormat };
   const res = await fetch(`${API}/api/messages/bulk`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

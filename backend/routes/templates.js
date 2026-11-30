@@ -2,6 +2,7 @@ const express = require('express');
 const axios = require('axios');
 const multer = require('multer');
 const authMiddleware = require('../middleware/auth');
+const TemplateMedia = require('../models/TemplateMedia');
 const router = express.Router();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024 } });
@@ -35,6 +36,10 @@ router.post('/upload-sample', authMiddleware, upload.single('file'), async (req,
       headers: { Authorization: `OAuth ${process.env.WHATSAPP_TOKEN}`, file_offset: '0', 'Content-Type': 'application/octet-stream' },
       maxBodyLength: Infinity
     });
+    // Aynı dosyayı panelde sakla: şablona bağlanınca gönderimlerde otomatik kullanılır
+    if (req.file.size <= 15 * 1024 * 1024) {
+      await TemplateMedia.create({ handle: up.data.h, mime: req.file.mimetype, filename: req.file.originalname, size: req.file.size, data: req.file.buffer });
+    }
     res.json({ handle: up.data.h });
   } catch (e) {
     res.status(400).json({ error: 'Örnek medya yüklenemedi: ' + metaError(e) });
@@ -77,15 +82,30 @@ router.post('/', authMiddleware, async (req, res) => {
 
     const r = await axios.post(`${GRAPH}/${process.env.WABA_ID}/message_templates`,
       { name, category, language: language || 'tr', components }, { headers: auth() });
+    if (headerHandle) {
+      await TemplateMedia.deleteMany({ templateName: name });
+      await TemplateMedia.updateOne({ handle: headerHandle }, { $set: { templateName: name }, $unset: { handle: 1 } });
+    }
     res.json({ success: true, id: r.data.id, status: r.data.status });
   } catch (e) {
     res.status(400).json({ error: metaError(e) });
   }
 });
 
+// Şablon için saklı medya var mı?
+router.get('/:name/media', authMiddleware, async (req, res) => {
+  try {
+    const m = await TemplateMedia.findOne({ templateName: req.params.name }, 'filename mime size').sort({ createdAt: -1 });
+    res.json(m ? { stored: true, filename: m.filename, mime: m.mime, size: m.size } : { stored: false });
+  } catch (e) {
+    res.status(500).json({ error: 'Sunucu hatası' });
+  }
+});
+
 // Şablon sil
 router.delete('/:name', authMiddleware, async (req, res) => {
   try {
+    await TemplateMedia.deleteMany({ templateName: req.params.name });
     await axios.delete(`${GRAPH}/${process.env.WABA_ID}/message_templates`, { headers: auth(), params: { name: req.params.name } });
     res.json({ success: true });
   } catch (e) {
