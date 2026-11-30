@@ -4,6 +4,7 @@ const Contact = require('../models/Contact');
 const IncomingMessage = require('../models/IncomingMessage');
 const MessageStatus = require('../models/MessageStatus');
 
+const OPTOUT = ['dur', 'durdur', 'iptal', 'stop', 'unsubscribe', 'çık', 'çıkar', 'listeden çıkar', 'abonelikten çık', 'istemiyorum', 'mesaj istemiyorum'];
 const ORDER = { accepted: 0, sent: 1, delivered: 2, read: 3 };
 
 // Verify webhook
@@ -71,6 +72,18 @@ router.post('/', async (req, res) => {
               else if (type === 'location') messageText = '📍 Konum';
               else if (type === 'sticker') messageText = '🎨 Sticker';
               else messageText = `[${type}]`;
+
+              // Abonelikten çıkma (opt-out) anahtar kelimeleri
+              if (type === 'text') {
+                const norm = (msg.text?.body || '').toLocaleLowerCase('tr').replace(/[^\p{L}\p{N} ]/gu, '').trim();
+                if (OPTOUT.includes(norm)) {
+                  try {
+                    const r = await Contact.findOneAndUpdate({ phone: from }, { optedOut: true, optedOutAt: new Date() });
+                    if (r) messageText += ' 🚫 (listeden çıkarıldı)';
+                    console.log(`🚫 Opt-out: ${from}`);
+                  } catch(e) {}
+                }
+              }
 
               // Save to DB (avoid duplicates)
               const existing = await IncomingMessage.findOne({ waMessageId });

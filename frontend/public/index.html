@@ -550,6 +550,7 @@ tr:hover td { background:var(--blush); }
               <div style="font-size:13px"><span style="color:#ef4444">✗</span> <strong id="prog-failed">0</strong> başarısız</div>
             </div>
             <div style="font-size:12px;color:var(--text-soft);background:var(--blush);padding:8px 12px;border-radius:8px;margin-bottom:12px" id="waiting-msg"></div>
+            <button class="btn btn-danger btn-sm" id="stop-btn" style="display:none;margin-bottom:12px" onclick="stopSend()">⏹ Gönderimi Durdur</button>
             <div id="send-log" style="max-height:300px;overflow-y:auto"></div>
           </div>
           <div class="card" id="send-info-card">
@@ -573,8 +574,11 @@ tr:hover td { background:var(--blush); }
       </div>
       <div class="card">
         <div class="card-header">
-          <div class="card-title">Aktif Şablonlar</div>
-          <button class="btn btn-outline btn-sm" onclick="loadTemplates()">🔄 Yenile</button>
+          <div class="card-title">Şablonlar</div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-outline btn-sm" onclick="loadTemplates()">🔄 Yenile</button>
+            <button class="btn btn-rose btn-sm" onclick="openTemplateModal()">+ Yeni Şablon</button>
+          </div>
         </div>
         <div id="templates-list">
           <p style="color:var(--text-soft);font-size:13px;">Yükleniyor...</p>
@@ -709,6 +713,56 @@ tr:hover td { background:var(--blush); }
     <div class="modal-actions">
       <button class="btn btn-outline" onclick="closeModal('group-modal')">İptal</button>
       <button class="btn btn-rose" onclick="saveGroup()">Oluştur</button>
+    </div>
+  </div>
+</div>
+
+<!-- Template Modal -->
+<div class="modal-overlay" id="template-modal">
+  <div class="modal" style="max-width:620px;max-height:90vh;overflow:auto">
+    <h2>📝 Yeni Şablon</h2>
+    <p style="font-size:12px;color:var(--text-soft);margin-bottom:14px">Şablon Meta'ya onaya gönderilir (dakikalar–saatler sürebilir). Onaylanana kadar gönderimde kullanılamaz.</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px">
+      <div><label class="form-label">Ad (küçük harf, _)</label><input class="input" id="tpl-name" placeholder="kasim_kampanya"></div>
+      <div><label class="form-label">Kategori</label><select class="select" id="tpl-category"><option value="MARKETING">Pazarlama</option><option value="UTILITY">Hizmet/Bilgilendirme</option></select></div>
+      <div><label class="form-label">Dil</label><select class="select" id="tpl-lang"><option value="tr">Türkçe</option><option value="en">English</option></select></div>
+    </div>
+    <div style="margin-bottom:12px">
+      <label class="form-label">Başlık</label>
+      <select class="select" id="tpl-header-type" onchange="tplHeaderChange()"><option value="NONE">Yok</option><option value="TEXT">Metin</option><option value="IMAGE">Görsel</option><option value="VIDEO">Video</option><option value="DOCUMENT">Dosya</option></select>
+      <input class="input" id="tpl-header-text" placeholder="Başlık metni" style="display:none;margin-top:8px" maxlength="60">
+      <div id="tpl-header-file-wrap" style="display:none;margin-top:8px">
+        <input type="file" class="input" id="tpl-header-file" onchange="uploadTplSample()">
+        <div id="tpl-header-file-status" style="font-size:12px;color:var(--text-soft);margin-top:4px">Meta'ya örnek olarak gösterilecek bir dosya seçin</div>
+      </div>
+    </div>
+    <div style="margin-bottom:12px">
+      <label class="form-label">Mesaj metni <span style="color:var(--text-soft);font-weight:400">(değişken için {{1}}, {{2}} yazın)</span></label>
+      <textarea class="input" id="tpl-body" rows="5" maxlength="1024" oninput="tplBodyChange()" placeholder="Merhaba {{1}}, yeni koleksiyonumuz yayında 🌸"></textarea>
+      <div id="tpl-examples" style="margin-top:8px"></div>
+    </div>
+    <div style="margin-bottom:12px"><label class="form-label">Alt bilgi (isteğe bağlı)</label><input class="input" id="tpl-footer" maxlength="60" placeholder="Peony Collective"></div>
+    <div style="margin-bottom:12px">
+      <label class="form-label">Düğmeler (en fazla 3, isteğe bağlı)</label>
+      <div id="tpl-buttons"></div>
+      <button class="btn btn-outline btn-sm" type="button" onclick="addTplButton()" style="margin-top:6px">+ Düğme ekle</button>
+    </div>
+    <div id="tpl-error" style="display:none;color:#b91c1c;font-size:13px;margin-bottom:10px"></div>
+    <div class="modal-actions">
+      <button class="btn btn-outline" onclick="closeModal('template-modal')">İptal</button>
+      <button class="btn btn-rose" id="tpl-submit" onclick="submitTemplate()">Onaya Gönder</button>
+    </div>
+  </div>
+</div>
+
+<!-- Send confirm Modal -->
+<div class="modal-overlay" id="send-confirm-modal">
+  <div class="modal">
+    <h2>🚀 Gönderimi onayla</h2>
+    <div id="send-confirm-body" style="font-size:14px;line-height:1.9;margin-bottom:16px"></div>
+    <div class="modal-actions">
+      <button class="btn btn-outline" onclick="closeModal('send-confirm-modal')">Vazgeç</button>
+      <button class="btn btn-rose" id="send-confirm-btn" onclick="confirmSend()">Gönder</button>
     </div>
   </div>
 </div>
@@ -1267,11 +1321,11 @@ async function loadContacts(page = 1) {
     const tbody = document.getElementById('contacts-table');
     tbody.innerHTML = data.contacts.map(c => `<tr>
       <td><input type="checkbox" class="contact-row-cb" data-id="${c._id}" style="accent-color:var(--rose);width:15px;height:15px" onchange="toggleContactSelect('${c._id}', this)" ${selectedContactIds.has(c._id) ? 'checked' : ''}></td>
-      <td><strong>${c.name}</strong></td>
-      <td style="font-family:monospace;font-size:13px">${c.phone}</td>
+      <td><strong>${esc(c.name)}</strong>${c.optedOut ? ' <span class="badge badge-orange" style="background:#fee2e2;color:#b91c1c">🚫 Listeden çıktı</span>' : ''}</td>
+      <td style="font-family:monospace;font-size:13px">${esc(c.phone)}</td>
       <td>${c.groups?.map(g => `<span class="badge badge-rose" style="margin-right:4px">${g.name}</span>`).join('') || '—'}</td>
       <td style="color:var(--text-soft)">${formatDate(c.createdAt)}</td>
-      <td><button class="btn btn-danger btn-sm" onclick="deleteContact('${c._id}')">Sil</button></td>
+      <td style="white-space:nowrap"><button class="btn btn-outline btn-sm" onclick="toggleOptOut('${c._id}', ${!c.optedOut})">${c.optedOut ? 'Geri ekle' : '🚫 Çıkar'}</button> <button class="btn btn-danger btn-sm" onclick="deleteContact('${c._id}')">Sil</button></td>
     </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text-soft)">Kişi bulunamadı</td></tr>';
     
     renderPagination('contacts-pagination', data.page, data.pages, loadContacts);
@@ -1309,6 +1363,13 @@ async function cleanPhones() {
   } catch(e) { toast('Hata oluştu', 'error'); }
 }
 
+
+async function toggleOptOut(id, out) {
+  const d = await api('PUT', `/api/contacts/${id}`, { optedOut: out, optedOutAt: out ? new Date() : null });
+  if (d.error) { toast(d.error, 'error'); return; }
+  toast(out ? 'Kişi gönderim listesinden çıkarıldı' : 'Kişi tekrar listeye eklendi', 'success');
+  loadContacts(currentPage);
+}
 
 async function deleteContact(id) {
   if (!confirm('Bu kişiyi silmek istediğinizden emin misiniz?')) return;
@@ -1709,7 +1770,7 @@ async function sendTest() {
   toast(`Test gönderildi → ${d.phone}. Birkaç saniye içinde WhatsApp'ınıza düşmeli.`, 'success');
 }
 
-async function startBulkSend() {
+async function runBulkSend() {
   const groupIds = [...document.querySelectorAll('[name=send-group]:checked')].map(el => el.value);
   const contactIds = [...document.querySelectorAll('[name=send-contact]:checked')].map(el => el.value);
   const message = document.getElementById('send-message').value;
@@ -1765,10 +1826,42 @@ async function startBulkSend() {
   }
 }
 
+let pendingSend = false;
+async function startBulkSend() {
+  const groupIds = [...document.querySelectorAll('[name=send-group]:checked')].map(el => el.value);
+  const contactIds = [...document.querySelectorAll('[name=send-contact]:checked')].map(el => el.value);
+  const message = document.getElementById('send-message').value;
+  const templateName = document.getElementById('send-template-input')?.value || document.getElementById('send-template-select').value;
+  if (!groupIds.length && !contactIds.length) { toast('Lütfen en az bir grup veya kişi seçin', 'error'); return; }
+  if (sendMode === 'text' && !message) { toast('Mesaj yazın', 'error'); return; }
+  if (sendMode === 'template' && !templateName) { toast('Şablon seçin', 'error'); return; }
+  const p = await api('POST', '/api/messages/preview', { groupIds, contactIds });
+  if (p.error) { toast(p.error, 'error'); return; }
+  document.getElementById('send-confirm-body').innerHTML =
+    `<div>📨 Gönderilecek: <strong>${p.sendable}</strong> kişi</div>
+     <div>⏱️ Tahmini süre: <strong>~${p.estimatedMinutes} dk</strong> (mesajlar arası 15-25 sn) — sekmeyi açık tutun</div>
+     ${p.optedOut ? `<div style="color:var(--text-soft)">🚫 Listeden çıkmış, atlanacak: <strong>${p.optedOut}</strong></div>` : ''}
+     ${p.invalid ? `<div style="color:#b91c1c">⚠️ Geçersiz numara, gönderilemeyecek: <strong>${p.invalid}</strong></div>` : ''}
+     <div style="margin-top:6px">${sendMode === 'template' ? '📋 Şablon: <strong>' + esc(templateName) + '</strong>' : '💬 Metin mesajı (yalnızca son 24 saatte yazan kişilere ulaşır)'}</div>`;
+  document.getElementById('send-confirm-btn').disabled = p.sendable === 0;
+  openModal('send-confirm-modal');
+}
+function confirmSend() { closeModal('send-confirm-modal'); runBulkSend(); }
+
+let currentLogId = null;
+async function stopSend() {
+  if (!currentLogId) return;
+  if (!confirm('Gönderim durdurulsun mu? Gönderilmiş mesajlar geri alınamaz.')) return;
+  await api('POST', `/api/messages/bulk/${currentLogId}/stop`);
+  document.getElementById('waiting-msg').textContent = '⏹ Durdurma isteği gönderildi...';
+}
+
 function handleSendEvent(ev) {
   const logEl = document.getElementById('send-log');
   if (ev.type === 'start') {
-    document.getElementById('progress-text').textContent = `0 / ${ev.total} gönderildi`;
+    currentLogId = ev.logId;
+    document.getElementById('stop-btn').style.display = '';
+    document.getElementById('progress-text').textContent = `0 / ${ev.total} gönderildi` + (ev.skippedOptOut ? ` (${ev.skippedOptOut} çıkmış kişi atlandı)` : '');
   } else if (ev.type === 'progress') {
     const pct = Math.round((ev.current / ev.total) * 100);
     document.getElementById('progress-bar').style.width = pct + '%';
@@ -1782,7 +1875,13 @@ function handleSendEvent(ev) {
     logEl.scrollTop = logEl.scrollHeight;
   } else if (ev.type === 'waiting') {
     document.getElementById('waiting-msg').textContent = `⏳ Sonraki mesaj için ${ev.delay} saniye bekleniyor...`;
+  } else if (ev.type === 'stopped') {
+    document.getElementById('stop-btn').style.display = 'none';
+    document.getElementById('progress-text').textContent = `Durduruldu: ${ev.sent} gönderildi, ${ev.failed} başarısız`;
+    document.getElementById('waiting-msg').textContent = '';
+    toast('Gönderim durduruldu', 'success');
   } else if (ev.type === 'complete') {
+    document.getElementById('stop-btn').style.display = 'none';
     document.getElementById('progress-text').textContent = `Tamamlandı! ${ev.sent} gönderildi, ${ev.failed} başarısız`;
     document.getElementById('waiting-msg').textContent = '';
     toast(`Gönderim tamamlandı: ${ev.sent} başarılı`, 'success');
@@ -1798,12 +1897,18 @@ async function loadTemplates() {
   try {
     const data = await api('GET', '/api/templates');
     if (!data.data?.length) { el.innerHTML = '<p style="color:var(--text-soft);font-size:13px">Şablon bulunamadı veya token eksik</p>'; return; }
-    el.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Şablon Adı</th><th>Kategori</th><th>Dil</th><th>Durum</th></tr></thead><tbody>${
+    const stBadge = (t) => t.status === 'APPROVED' ? '<span class="badge badge-green">✓ Onaylı</span>'
+      : t.status === 'REJECTED' ? '<span class="badge badge-orange" style="background:#fee2e2;color:#b91c1c">✗ Reddedildi</span>'
+      : t.status === 'PAUSED' ? '<span class="badge badge-orange">⏸ Duraklatıldı</span>'
+      : '<span class="badge badge-orange">⏳ ' + esc(t.status === 'PENDING' ? 'Beklemede' : t.status) + '</span>';
+    const reason = (t) => (t.status === 'REJECTED' && t.rejected_reason && t.rejected_reason !== 'NONE') ? `<div style="font-size:11px;color:#b91c1c;margin-top:2px">Sebep: ${esc(t.rejected_reason)}</div>` : '';
+    el.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Şablon Adı</th><th>Kategori</th><th>Dil</th><th>Durum</th><th></th></tr></thead><tbody>${
       data.data.map(t => `<tr>
-        <td><strong>${t.name}</strong></td>
-        <td>${t.category}</td>
-        <td>${t.language}</td>
-        <td>${t.status === 'APPROVED' ? '<span class="badge badge-green">✓ Onaylı</span>' : '<span class="badge badge-orange">Beklemede</span>'}</td>
+        <td><strong>${esc(t.name)}</strong></td>
+        <td>${esc(t.category)}</td>
+        <td>${esc(t.language)}</td>
+        <td>${stBadge(t)}${reason(t)}</td>
+        <td><button class="btn btn-danger btn-sm" onclick="deleteTemplate('${esc(t.name)}')">Sil</button></td>
       </tr>`).join('')
     }</tbody></table></div>`;
   } catch(e) { el.innerHTML = '<p style="color:#dc2626;font-size:13px">Şablonlar yüklenemedi</p>'; }
@@ -1848,6 +1953,85 @@ async function deleteScheduled(id) {
   await api('DELETE', `/api/scheduled/${id}`);
   toast('Zamanlanmış gönderim iptal edildi', 'success');
   loadScheduled();
+}
+
+// ========== TEMPLATE OLUŞTURMA ==========
+let tplHandle = null;
+function openTemplateModal() {
+  tplHandle = null;
+  ['tpl-name','tpl-body','tpl-footer','tpl-header-text'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('tpl-header-type').value = 'NONE';
+  document.getElementById('tpl-buttons').innerHTML = '';
+  document.getElementById('tpl-examples').innerHTML = '';
+  document.getElementById('tpl-error').style.display = 'none';
+  tplHeaderChange();
+  openModal('template-modal');
+}
+function tplHeaderChange() {
+  const t = document.getElementById('tpl-header-type').value;
+  document.getElementById('tpl-header-text').style.display = t === 'TEXT' ? '' : 'none';
+  document.getElementById('tpl-header-file-wrap').style.display = ['IMAGE','VIDEO','DOCUMENT'].includes(t) ? '' : 'none';
+  tplHandle = null;
+  document.getElementById('tpl-header-file-status').textContent = "Meta'ya örnek olarak gösterilecek bir dosya seçin";
+}
+function tplBodyChange() {
+  const vars = [...new Set((document.getElementById('tpl-body').value.match(/\{\{\d+\}\}/g) || []))];
+  const box = document.getElementById('tpl-examples');
+  const old = [...box.querySelectorAll('input')].map(i => i.value);
+  box.innerHTML = vars.length ? '<label class="form-label">Değişken örnekleri (Meta için zorunlu)</label>' + vars.map((v, i) => `<input class="input" style="margin-bottom:6px" placeholder="${v} için örnek, ör: Ayşe" value="${esc(old[i] || '')}">`).join('') : '';
+}
+function addTplButton() {
+  const box = document.getElementById('tpl-buttons');
+  if (box.children.length >= 3) return;
+  const d = document.createElement('div');
+  d.style.cssText = 'display:grid;grid-template-columns:150px 1fr 1fr 32px;gap:6px;margin-bottom:6px';
+  d.innerHTML = `<select class="select"><option value="QUICK_REPLY">Hızlı yanıt</option><option value="URL">Web sitesi</option><option value="PHONE_NUMBER">Ara</option></select>
+    <input class="input" placeholder="Düğme yazısı" maxlength="25">
+    <input class="input" placeholder="URL / telefon (hızlı yanıtta boş)">
+    <button class="btn btn-outline btn-sm" type="button" onclick="this.parentElement.remove()">✕</button>`;
+  box.appendChild(d);
+}
+async function uploadTplSample() {
+  const f = document.getElementById('tpl-header-file').files[0];
+  const st = document.getElementById('tpl-header-file-status');
+  if (!f) return;
+  st.textContent = '⏳ Yükleniyor...';
+  const fd = new FormData(); fd.append('file', f);
+  try {
+    const r = await fetch(`${API}/api/templates/upload-sample`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    tplHandle = d.handle; st.textContent = '✅ Örnek dosya yüklendi'; st.style.color = '#16a34a';
+  } catch(e) { tplHandle = null; st.textContent = '❌ ' + e.message; st.style.color = '#b91c1c'; }
+}
+async function submitTemplate() {
+  const err = document.getElementById('tpl-error');
+  err.style.display = 'none';
+  const ht = document.getElementById('tpl-header-type').value;
+  const body = {
+    name: document.getElementById('tpl-name').value.trim(),
+    category: document.getElementById('tpl-category').value,
+    language: document.getElementById('tpl-lang').value,
+    headerType: ht, headerText: document.getElementById('tpl-header-text').value,
+    headerHandle: tplHandle,
+    bodyText: document.getElementById('tpl-body').value,
+    bodyExamples: [...document.querySelectorAll('#tpl-examples input')].map(i => i.value.trim()),
+    footer: document.getElementById('tpl-footer').value.trim(),
+    buttons: [...document.querySelectorAll('#tpl-buttons > div')].map(d => { const [t, x, v] = d.querySelectorAll('select,input'); return { type: t.value, text: x.value.trim(), value: v.value.trim() }; })
+  };
+  const btn = document.getElementById('tpl-submit'); btn.disabled = true;
+  const d = await api('POST', '/api/templates', body);
+  btn.disabled = false;
+  if (d.error) { err.textContent = d.error; err.style.display = 'block'; return; }
+  closeModal('template-modal');
+  toast('Şablon onaya gönderildi', 'success');
+  loadTemplates();
+}
+async function deleteTemplate(name) {
+  if (!confirm(`"${name}" şablonu Meta'dan silinecek (tüm dillerde). Devam?`)) return;
+  const d = await api('DELETE', `/api/templates/${encodeURIComponent(name)}`);
+  if (d.error) { toast(d.error, 'error'); return; }
+  toast('Şablon silindi', 'success'); loadTemplates();
 }
 
 // ========== LOGS ==========

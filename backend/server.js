@@ -62,6 +62,7 @@ cron.schedule('* * * * *', async () => {
 
       for (let i = 0; i < scheduled.contacts.length; i++) {
         const contact = scheduled.contacts[i];
+        if (contact.optedOut) continue;
         const n = require('./utils/phone').normalizePhone(contact.phone);
         try {
           if (!n.valid) throw new Error('Geçersiz numara');

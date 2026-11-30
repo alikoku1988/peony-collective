@@ -110,6 +110,47 @@ router.post('/upload-media', authMiddleware, upload.single('file'), async (req, 
   }
 });
 
+// ---- Alıcıları çöz (kişi + grup, tekilleştir) ----
+async function resolveRecipients(contactIds, groupIds) {
+  let contacts = [];
+  if (contactIds && contactIds.length) contacts.push(...await Contact.find({ _id: { $in: contactIds } }));
+  if (groupIds && groupIds.length) {
+    const groups = await Group.find({ _id: { $in: groupIds } }).populate('contacts');
+    for (const g of groups) contacts.push(...g.contacts);
+  }
+  const seen = new Set();
+  contacts = contacts.filter(c => { const k = c._id.toString(); if (seen.has(k)) return false; seen.add(k); return true; });
+  const optedOut = contacts.filter(c => c.optedOut);
+  const active = contacts.filter(c => !c.optedOut);
+  const invalid = active.filter(c => !normalizePhone(c.phone).valid);
+  const sendable = active.filter(c => normalizePhone(c.phone).valid);
+  return { all: contacts, optedOut, invalid, sendable };
+}
+
+// Gönderim öncesi özet
+router.post('/preview', authMiddleware, async (req, res) => {
+  try {
+    const r = await resolveRecipients(req.body.contactIds, req.body.groupIds);
+    const avgDelay = 20; // sn (15-25 arası rastgele)
+    res.json({
+      total: r.all.length, sendable: r.sendable.length,
+      optedOut: r.optedOut.length, invalid: r.invalid.length,
+      estimatedMinutes: Math.ceil((Math.max(r.sendable.length - 1, 0) * avgDelay) / 60),
+      invalidSample: r.invalid.slice(0, 5).map(c => ({ name: c.name, phone: c.phone }))
+    });
+  } catch (e) {
+    res.status(500).json({ error: 'Sunucu hatası' });
+  }
+});
+
+// Çalışan gönderimi durdur
+const stopRequests = new Set();
+router.post('/bulk/:logId/stop', authMiddleware, (req, res) => {
+  stopRequests.add(req.params.logId);
+  setTimeout(() => stopRequests.delete(req.params.logId), 6 * 60 * 60 * 1000);
+  res.json({ success: true });
+});
+
 // Send bulk message with SSE progress
 router.post('/bulk', authMiddleware, async (req, res) => {
   const { message, contactIds, groupIds, messageType, templateName, templateLanguage, mediaId } = req.body;
@@ -127,25 +168,11 @@ router.post('/bulk', authMiddleware, async (req, res) => {
   };
 
   try {
-    let contacts = [];
-    if (contactIds && contactIds.length) {
-      const found = await Contact.find({ _id: { $in: contactIds } });
-      contacts.push(...found);
-    }
-    if (groupIds && groupIds.length) {
-      const groups = await Group.find({ _id: { $in: groupIds } }).populate('contacts');
-      for (const g of groups) contacts.push(...g.contacts);
-    }
-
-    const seen = new Set();
-    contacts = contacts.filter(c => {
-      if (seen.has(c._id.toString())) return false;
-      seen.add(c._id.toString());
-      return true;
-    });
+    const r = await resolveRecipients(contactIds, groupIds);
+    const contacts = [...r.sendable, ...r.invalid];
 
     if (!contacts.length) {
-      send({ type: 'error', message: 'Kişi bulunamadı' });
+      send({ type: 'error', message: r.optedOut.length ? 'Seçilen kişilerin hepsi listeden çıkmış' : 'Kişi bulunamadı' });
       return res.end();
     }
 
@@ -157,11 +184,12 @@ router.post('/bulk', authMiddleware, async (req, res) => {
       status: 'processing'
     });
 
-    send({ type: 'start', total: contacts.length, logId: log._id });
+    send({ type: 'start', total: contacts.length, logId: log._id, skippedOptOut: r.optedOut.length });
 
-    let sent = 0, failed = 0;
+    let sent = 0, failed = 0, stopped = false;
 
     for (let i = 0; i < contacts.length; i++) {
+      if (stopRequests.has(String(log._id))) { stopped = true; break; }
       const contact = contacts[i];
       const n = normalizePhone(contact.phone);
       const phone = n.phone;
@@ -184,16 +212,19 @@ router.post('/bulk', authMiddleware, async (req, res) => {
       if (i < contacts.length - 1 && n.valid) {
         const delay = Math.floor(Math.random() * 10000) + 15000;
         send({ type: 'waiting', delay: Math.round(delay / 1000) });
-        await new Promise(r => setTimeout(r, delay));
+        // bekleme sırasında durdurma isteğini 1 sn aralıkla kontrol et
+        const until = Date.now() + delay;
+        while (Date.now() < until && !stopRequests.has(String(log._id))) await new Promise(r2 => setTimeout(r2, 1000));
       }
     }
 
-    log.status = 'completed';
+    log.status = stopped ? 'stopped' : 'completed';
     log.sentCount = sent;
     log.failedCount = failed;
     await log.save();
+    stopRequests.delete(String(log._id));
 
-    send({ type: 'complete', sent, failed, total: contacts.length });
+    send({ type: stopped ? 'stopped' : 'complete', sent, failed, total: contacts.length });
     res.end();
   } catch (e) {
     console.error('Bulk send error:', e);
