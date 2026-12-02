@@ -85,6 +85,7 @@ router.post('/', async (req, res) => {
               else if (type === 'document') messageText = '📄 Dosya';
               else if (type === 'button') messageText = '🔘 ' + (msg.button?.text || 'Düğme');
               else if (type === 'interactive') messageText = '🔘 ' + (msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title || 'Seçim');
+              else if (type === 'reaction') messageText = msg.reaction?.emoji ? `${msg.reaction.emoji} (mesajınıza tepki verdi)` : '↩️ (tepkisini geri aldı)';
               else if (type === 'location') messageText = '📍 Konum';
               else if (type === 'sticker') messageText = '🎨 Sticker';
               else messageText = `[${type}]`;
