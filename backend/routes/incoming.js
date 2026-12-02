@@ -26,9 +26,15 @@ router.get('/threads', authMiddleware, async (req, res) => {
       { $group: { _id: '$phone', at: { $first: '$createdAt' }, text: { $first: '$text' }, log: { $first: '$log' } } }
     ]);
     const outBy = Object.fromEntries(outs.map(o => [o._id, o]));
+    const logs = await MessageLog.find({ _id: { $in: outs.map(o => o.log).filter(Boolean) } }, 'templateName message');
+    const logBy = Object.fromEntries(logs.map(l => [String(l._id), l]));
     res.json({ threads: agg.map(a => {
       const o = outBy[a._id]; const outNewer = o && o.at > a.lastAt;
-      return { phone: a._id, name: cname[a._id] || a.name, last: outNewer ? '↗ ' + (o.text || 'Şablon mesajı') : a.last, lastAt: outNewer ? o.at : a.lastAt, unread: a.unread, count: a.count };
+      const l = o && o.log && logBy[String(o.log)];
+      const outLabel = o ? (o.text || (l ? (l.templateName ? `Şablon: ${l.templateName}` : l.message) : null) || 'Mesaj') : '';
+      // Okunmamış gelen mesaj varsa her zaman onu göster (bildirimle aynı içerik)
+      const showOut = outNewer && !a.unread;
+      return { phone: a._id, name: cname[a._id] || a.name, last: showOut ? '↗ ' + outLabel : a.last, lastAt: showOut ? o.at : a.lastAt, unread: a.unread, count: a.count };
     }).sort((x, y) => new Date(y.lastAt) - new Date(x.lastAt)) });
   } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
 });
