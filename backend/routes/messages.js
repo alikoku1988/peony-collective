@@ -70,7 +70,7 @@ router.post('/test', authMiddleware, async (req, res) => {
     if (req.body.messageType === 'template' && !req.body.templateName) return res.status(400).json({ error: 'Şablon seçilmedi' });
     const media = await resolveMedia(req.body);
     const waId = await sendToWhatsApp(buildPayload(n.phone, { ...req.body, ...media }));
-    await MessageStatus.create({ waMessageId: waId, name: 'TEST', phone: n.phone });
+    await MessageStatus.create({ waMessageId: waId, name: 'TEST', phone: n.phone, text: req.body.messageType === 'template' ? `📋 Şablon: ${req.body.templateName}` : req.body.message });
     res.json({ success: true, phone: n.phone, waMessageId: waId });
   } catch (e) {
     res.status(400).json({ error: e.response?.data?.error?.message || e.message });

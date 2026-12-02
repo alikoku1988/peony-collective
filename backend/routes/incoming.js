@@ -47,7 +47,7 @@ router.get('/thread/:phone', authMiddleware, async (req, res) => {
     const logBy = Object.fromEntries(logs.map(l => [String(l._id), l]));
     const items = [
       ...ins.map(m => ({ id: m._id, dir: 'in', text: m.message || '—', at: m.createdAt, type: m.type, media: m.hasMedia ? { mime: m.mediaMime, name: m.mediaName, caption: m.caption } : null })),
-      ...outs.map(o => { const l = o.log && logBy[String(o.log)]; return { id: o._id, dir: 'out', text: o.text || (l ? (l.templateName ? `📋 Şablon: ${l.templateName}` + (l.message ? `\n${l.message}` : '') : l.message) : 'Mesaj'), at: o.createdAt, status: o.status, error: o.error }; })
+      ...outs.map(o => { const l = o.log && logBy[String(o.log)]; return { id: o._id, dir: 'out', text: o.text || (o.name === 'TEST' ? '📋 Test gönderimi' : l ? (l.templateName ? `📋 Şablon: ${l.templateName}` + (l.message ? `\n${l.message}` : '') : l.message) : 'Mesaj'), at: o.createdAt, status: o.status, error: o.error }; })
     ].sort((a, b) => new Date(a.at) - new Date(b.at));
     await IncomingMessage.updateMany({ from: phone, isRead: false }, { isRead: true });
     const last = ins[ins.length - 1];
