@@ -106,10 +106,15 @@ router.post('/', async (req, res) => {
                 }
               }
 
+              // Tepki (emoji): ilgili giden mesajın altına işle
+              if (type === 'reaction' && msg.reaction?.message_id) {
+                try { await MessageStatus.updateOne({ waMessageId: msg.reaction.message_id }, { reaction: msg.reaction.emoji || null }); } catch (e) {}
+              }
+
               // Save to DB (avoid duplicates)
               const existing = await IncomingMessage.findOne({ waMessageId });
               if (!existing) {
-                const created = await IncomingMessage.create({ from, name, message: messageText, type, waMessageId, mediaId: mObj?.id, mediaMime: mObj?.mime_type, mediaName: mObj?.filename, caption });
+                const created = await IncomingMessage.create({ from, name, message: messageText, type, waMessageId, isRead: type === 'reaction', mediaId: mObj?.id, mediaMime: mObj?.mime_type, mediaName: mObj?.filename, caption });
                 if (mObj?.id) downloadMedia(created, mObj.id, mObj.mime_type, mObj.filename);
                 console.log(`📩 New message from ${name} (${from}): ${messageText}`);
                 push.sendToAll({ title: `💬 ${name}`, body: messageText.slice(0, 120), url: '/#incoming', tag: 'peony-incoming' }).catch(e => console.error('Push send error:', e.message));

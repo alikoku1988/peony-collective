@@ -7,8 +7,9 @@ const messageLogSchema = new mongoose.Schema({
   totalContacts: { type: Number, default: 0 },
   sentCount: { type: Number, default: 0 },
   failedCount: { type: Number, default: 0 },
-  status: { type: String, enum: ['pending', 'processing', 'completed', 'failed', 'stopped', 'interrupted'], default: 'pending' },
+  status: { type: String, enum: ['pending', 'processing', 'completed', 'failed', 'stopped', 'interrupted', 'paused'], default: 'pending' },
   contacts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Contact' }],
+  pausedReason: String,
   job: { type: mongoose.Schema.Types.Mixed },
   createdAt: { type: Date, default: Date.now }
 });

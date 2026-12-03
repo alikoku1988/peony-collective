@@ -28,6 +28,7 @@ app.use(express.static(path.join(__dirname, '../frontend/public')));
 app.use('/api/auth', authRoutes);
 app.use('/api/contacts', contactRoutes);
 app.use('/api/groups', groupRoutes);
+app.use('/api/settings', require('./routes/settings'));
 app.get('/health', (req, res) => res.send('ok'));
 app.use('/api/messages', messageRoutes);
 app.use('/api/templates', templateRoutes);
@@ -46,71 +47,21 @@ mongoose.connect(process.env.MONGODB_URI)
   .then(() => { console.log('✅ MongoDB connected'); messageRoutes.resumeJobs(); })
   .catch(err => console.error('❌ MongoDB error:', err));
 
-// Cron: process scheduled messages every minute
+// Cron (her dakika): zamanı gelen planlı gönderimleri arka plan sistemine devret, beklemedeki gönderimleri sürdür
 cron.schedule('* * * * *', async () => {
   try {
     const ScheduledMessage = require('./models/ScheduledMessage');
-    const now = new Date();
-    const pending = await ScheduledMessage.find({
-      status: 'pending',
-      scheduledAt: { $lte: now }
-    }).populate('contacts');
-
-    for (const scheduled of pending) {
-      scheduled.status = 'processing';
-      await scheduled.save();
-
-      const axios = require('axios');
-      let sent = 0, failed = 0;
-
-      for (let i = 0; i < scheduled.contacts.length; i++) {
-        const contact = scheduled.contacts[i];
-        if (contact.optedOut) continue;
-        const n = require('./utils/phone').normalizePhone(contact.phone);
-        try {
-          if (!n.valid) throw new Error('Geçersiz numara');
-          if (scheduled.messageType === 'template') {
-            await axios.post(
-              `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
-              {
-                messaging_product: 'whatsapp',
-                to: n.phone,
-                type: 'template',
-                template: {
-                  name: scheduled.templateName,
-                  language: { code: scheduled.templateLanguage || 'tr' }
-                }
-              },
-              { headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } }
-            );
-          } else {
-            await axios.post(
-              `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
-              {
-                messaging_product: 'whatsapp',
-                to: n.phone,
-                type: 'text',
-                text: { body: scheduled.message }
-              },
-              { headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } }
-            );
-          }
-          sent++;
-        } catch (e) {
-          failed++;
-        }
-
-        if (i < scheduled.contacts.length - 1) {
-          const delay = Math.floor(Math.random() * 10000) + 15000;
-          await new Promise(r => setTimeout(r, delay));
-        }
-      }
-
-      scheduled.status = 'completed';
-      scheduled.sentCount = sent;
-      scheduled.failedCount = failed;
-      await scheduled.save();
+    const pending = await ScheduledMessage.find({ status: 'pending', scheduledAt: { $lte: new Date() } });
+    for (const sch of pending) {
+      sch.status = 'processing'; await sch.save();
+      try {
+        const log = await messageRoutes.startScheduled(sch);
+        sch.status = log ? 'completed' : 'failed';
+        if (log) sch.sentCount = log.totalContacts;
+      } catch (e) { console.error('Scheduled start error:', e.message); sch.status = 'failed'; }
+      await sch.save();
     }
+    await messageRoutes.resumePaused();
   } catch (err) {
     console.error('Cron error:', err);
   }

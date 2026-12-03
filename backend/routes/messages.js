@@ -13,6 +13,9 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 const MessageStatus = require('../models/MessageStatus');
 const TemplateMedia = require('../models/TemplateMedia');
 const { normalizePhone } = require('../utils/phone');
+const Setting = require('../models/Setting');
+const IncomingMessage = require('../models/IncomingMessage');
+const { explain, codeOf } = require('../utils/waErrors');
 
 const MAX_STORE = 15 * 1024 * 1024;
 const fmtFromMime = (mime = '') => mime.startsWith('video/') ? 'video' : mime === 'application/pdf' ? 'document' : 'image';
@@ -80,8 +83,8 @@ router.post('/test', authMiddleware, async (req, res) => {
 // Bir gönderimin kişi bazlı gerçek durumları
 router.get('/logs/:id/details', authMiddleware, async (req, res) => {
   try {
-    const items = await MessageStatus.find({ log: req.params.id }).sort({ createdAt: 1 });
-    res.json(items);
+    const items = await MessageStatus.find({ log: req.params.id }).sort({ createdAt: 1 }).lean();
+    res.json(items.map(i => ({ ...i, errorTr: explain(i.error) })));
   } catch (e) {
     res.status(500).json({ error: 'Sunucu hatası' });
   }
@@ -127,7 +130,18 @@ router.post('/upload-media', authMiddleware, upload.single('file'), async (req, 
 });
 
 // ---- Alıcıları çöz (kişi + grup, tekilleştir) ----
-async function resolveRecipients(contactIds, groupIds) {
+const DAY = 24 * 3600 * 1000;
+async function recentAndRisky() {
+  const since = new Date(Date.now() - 7 * DAY);
+  const recent = new Set((await MessageStatus.distinct('contact', { log: { $ne: null }, status: { $ne: 'failed' }, createdAt: { $gte: since } })).map(String));
+  const bad = await MessageStatus.aggregate([
+    { $match: { status: 'failed', error: { $regex: '^(131049|131050)' }, contact: { $ne: null }, createdAt: { $gte: new Date(Date.now() - 90 * DAY) } } },
+    { $group: { _id: '$contact', n: { $sum: 1 }, optout: { $max: { $cond: [{ $regexMatch: { input: '$error', regex: '^131050' } }, 1, 0] } } } }
+  ]);
+  const risky = new Set(bad.filter(b => b.n >= 2 || b.optout).map(b => String(b._id)));
+  return { recent, risky };
+}
+async function resolveRecipients(contactIds, groupIds, opts = {}) {
   let contacts = [];
   if (contactIds && contactIds.length) contacts.push(...await Contact.find({ _id: { $in: contactIds } }));
   if (groupIds && groupIds.length) {
@@ -136,20 +150,31 @@ async function resolveRecipients(contactIds, groupIds) {
   }
   const seen = new Set();
   contacts = contacts.filter(c => { const k = c._id.toString(); if (seen.has(k)) return false; seen.add(k); return true; });
+  const { skipRecent = true, skipRisky = true } = opts;
+  const { recent, risky } = await recentAndRisky();
   const optedOut = contacts.filter(c => c.optedOut);
   const active = contacts.filter(c => !c.optedOut);
   const invalid = active.filter(c => !normalizePhone(c.phone).valid);
-  const sendable = active.filter(c => normalizePhone(c.phone).valid);
-  return { all: contacts, optedOut, invalid, sendable };
+  let sendable = active.filter(c => normalizePhone(c.phone).valid);
+  const riskyList = sendable.filter(c => risky.has(String(c._id)));
+  sendable = skipRisky ? sendable.filter(c => !risky.has(String(c._id))) : sendable;
+  const recentList = sendable.filter(c => recent.has(String(c._id)));
+  sendable = skipRecent ? sendable.filter(c => !recent.has(String(c._id))) : sendable;
+  return { all: contacts, optedOut, invalid, sendable, recent: recentList, risky: riskyList, skipRecent, skipRisky };
 }
 
 // Gönderim öncesi özet
 router.post('/preview', authMiddleware, async (req, res) => {
   try {
-    const r = await resolveRecipients(req.body.contactIds, req.body.groupIds);
+    const r = await resolveRecipients(req.body.contactIds, req.body.groupIds, { skipRecent: req.body.skipRecent !== false, skipRisky: req.body.skipRisky !== false });
+    const st = await Setting.getAll();
+    const sentToday = await sentTodayCount();
     const avgDelay = 20; // sn (15-25 arası rastgele)
     res.json({
       total: r.all.length, sendable: r.sendable.length,
+      recent: r.recent.length, risky: r.risky.length, skipRecent: r.skipRecent, skipRisky: r.skipRisky,
+      dailyLimit: st.dailyLimit, sentToday, remainingToday: Math.max(st.dailyLimit - sentToday, 0),
+      windowEnabled: st.windowEnabled, windowStart: st.windowStart, windowEnd: st.windowEnd, windowOpen: inWindow(st),
       optedOut: r.optedOut.length, invalid: r.invalid.length,
       estimatedMinutes: Math.ceil((Math.max(r.sendable.length - 1, 0) * avgDelay) / 60),
       invalidSample: r.invalid.slice(0, 5).map(c => ({ name: c.name, phone: c.phone }))
@@ -171,7 +196,19 @@ router.post('/bulk/:logId/stop', authMiddleware, (req, res) => {
 const activeJobs = new Map();   // logId -> { emit }
 const SOFT_ERR = /131049|131026|130472|131050/;   // alıcıya bağlı, beklenen hatalar
 
-async function runJob(logId, emit = () => {}) {
+// İstanbul saati (UTC+3, yaz/kış saati yok)
+const istHour = () => (new Date().getUTCHours() + 3) % 24;
+const istDayStart = () => { const t = new Date(Date.now() + 3 * 3600 * 1000); t.setUTCHours(0, 0, 0, 0); return new Date(t.getTime() - 3 * 3600 * 1000); };
+const inWindow = (st) => !st.windowEnabled || (istHour() >= st.windowStart && istHour() < st.windowEnd);
+const sentTodayCount = () => MessageStatus.countDocuments({ log: { $ne: null }, createdAt: { $gte: istDayStart() } });
+async function canSendNow() {
+  const st = await Setting.getAll();
+  if (!inWindow(st)) return { ok: false, reason: `Gönderim saatleri dışında (${st.windowStart}:00-${st.windowEnd}:00). Pencere açılınca otomatik devam edecek.` };
+  if (await sentTodayCount() >= st.dailyLimit) return { ok: false, reason: `Günlük limite ulaşıldı (${st.dailyLimit} kişi). Yarın otomatik devam edecek.` };
+  return { ok: true };
+}
+
+async function runJob(logId, emit = () => {}, { force = false } = {}) {
   const id = String(logId);
   if (activeJobs.has(id)) return;
   activeJobs.set(id, true);
@@ -191,9 +228,10 @@ async function runJob(logId, emit = () => {}) {
     log.status = 'processing'; await log.save();
     emit({ type: 'start', total: log.totalContacts, logId: log._id, resumed: prev.length });
 
-    let stopped = false, hardFails = 0, halted = false;
+    let stopped = false, hardFails = 0, halted = false, pausedReason = null;
     for (let i = 0; i < contacts.length; i++) {
       if (stopRequests.has(id)) { stopped = true; break; }
+      if (!force) { const c = await canSendNow(); if (!c.ok) { pausedReason = c.reason; break; } }
       const contact = contacts[i];
       const n = normalizePhone(contact.phone);
       const phone = n.phone;
@@ -221,9 +259,10 @@ async function runJob(logId, emit = () => {}) {
         while (Date.now() < until && !stopRequests.has(id)) await new Promise(r2 => setTimeout(r2, 1000));
       }
     }
-    const final = stopped ? 'stopped' : halted ? 'interrupted' : 'completed';
-    await MessageLog.updateOne({ _id: logId }, { status: final, sentCount: sent, failedCount: failed });
+    const final = stopped ? 'stopped' : halted ? 'interrupted' : pausedReason ? 'paused' : 'completed';
+    await MessageLog.updateOne({ _id: logId }, { status: final, sentCount: sent, failedCount: failed, pausedReason: pausedReason || null });
     stopRequests.delete(id);
+    if (pausedReason) { emit({ type: 'paused', sent, failed, total: log.totalContacts, message: pausedReason }); return; }
     emit({ type: stopped ? 'stopped' : halted ? 'error' : 'complete', sent, failed, total: log.totalContacts, message: halted ? 'Art arda hata alındığı için gönderim durduruldu (şablon/medya/token kontrol edin)' : undefined });
   } catch (e) {
     console.error('Job error:', e);
@@ -233,8 +272,20 @@ async function runJob(logId, emit = () => {}) {
 
 // Render ücretsiz katmanı uykuya dalmasın diye iş sürerken kendimize istek at
 setInterval(() => {
-  if (activeJobs.size && process.env.RENDER_EXTERNAL_URL) axios.get(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {});
+  if (!process.env.RENDER_EXTERNAL_URL) return;
+  MessageLog.exists({ status: 'paused' }).then(p => { if (activeJobs.size || p) axios.get(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {}); }).catch(() => {});
 }, 8 * 60 * 1000);
+
+// Beklemedeki (saat/limit nedeniyle duran) gönderimleri uygun olunca sürdür — her dakika cron çağırır
+router.resumePaused = async () => {
+  try {
+    const paused = await MessageLog.find({ status: 'paused' });
+    if (!paused.length) return;
+    const c = await canSendNow();
+    if (!c.ok) return;
+    for (const l of paused) if (!activeJobs.has(String(l._id))) runJob(l._id);
+  } catch (e) { console.error('resumePaused error:', e.message); }
+};
 
 // Sunucu açılışında: işi olan yarım gönderimleri sürdür, işi olmayan (eski) kayıtları "kesildi" yap
 router.resumeJobs = async () => {
@@ -260,7 +311,7 @@ router.post('/bulk', authMiddleware, async (req, res) => {
   const send = (data) => { if (!open) return; try { res.write(`data: ${JSON.stringify(data)}\n\n`); } catch (e) {} };
 
   try {
-    const r = await resolveRecipients(contactIds, groupIds);
+    const r = await resolveRecipients(contactIds, groupIds, { skipRecent: req.body.skipRecent !== false, skipRisky: req.body.skipRisky !== false });
     const contacts = [...r.sendable, ...r.invalid];
     let hdr = {};
     try { hdr = await resolveMedia({ messageType, templateName, mediaId: req.body.mediaId, headerFormat }); }
@@ -301,9 +352,46 @@ router.post('/logs/:id/resume', authMiddleware, async (req, res) => {
     stopRequests.delete(String(log._id));
     log.status = 'processing'; await log.save();
     const done = await MessageStatus.countDocuments({ log: log._id });
-    runJob(log._id);
+    runJob(log._id, () => {}, { force: true });
     res.json({ success: true, remaining: Math.max(log.totalContacts - done, 0) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+
+// Gönderim raporu
+router.get('/logs/:id/report', authMiddleware, async (req, res) => {
+  try {
+    const log = await MessageLog.findById(req.params.id).lean();
+    if (!log) return res.status(404).json({ error: 'Kayıt bulunamadı' });
+    const items = await MessageStatus.find({ log: log._id }).lean();
+    const by = {}; const errs = {};
+    items.forEach(i => { by[i.status] = (by[i.status] || 0) + 1; if (i.status === 'failed') { const k = codeOf(i.error); errs[k] = errs[k] || { code: k, count: 0, text: explain(i.error) || (i.error || '').slice(0, 120) }; errs[k].count++; } });
+    const phones = items.map(i => i.phone);
+    const replyFrom = await IncomingMessage.distinct('from', { from: { $in: phones }, createdAt: { $gte: log.createdAt }, type: { $ne: 'reaction' } });
+    const accepted = items.length - (by.failed || 0);
+    const read = by.read || 0, delivered = (by.delivered || 0) + read;
+    res.json({
+      template: log.templateName || log.message, createdAt: log.createdAt, status: log.status, pausedReason: log.pausedReason,
+      total: log.totalContacts, processed: items.length, remaining: Math.max(log.totalContacts - items.length, 0),
+      accepted, delivered, read, failed: by.failed || 0, replies: replyFrom.length,
+      deliveredRate: accepted ? Math.round(delivered / accepted * 100) : 0, readRate: accepted ? Math.round(read / accepted * 100) : 0,
+      errors: Object.values(errs).sort((a, b) => b.count - a.count)
+    });
+  } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
+});
+
+// Zamanlanmış gönderimi arka plan sistemine aktar
+router.startScheduled = async (sch) => {
+  const r = await resolveRecipients(sch.contacts.map(c => c._id || c), (sch.groups || []).map(g => g._id || g));
+  const contacts = [...r.sendable, ...r.invalid];
+  if (!contacts.length) return null;
+  const hdr = await resolveMedia({ messageType: sch.messageType, templateName: sch.templateName }).catch(() => ({}));
+  const log = await MessageLog.create({
+    type: 'scheduled', message: sch.message, templateName: sch.templateName, totalContacts: contacts.length, contacts: contacts.map(c => c._id), status: 'processing',
+    job: { messageType: sch.messageType, message: sch.message, templateName: sch.templateName, templateLanguage: sch.templateLanguage, mediaId: hdr.mediaId, headerFormat: hdr.headerFormat }
+  });
+  runJob(log._id);
+  return log;
+};
 
 module.exports = router;

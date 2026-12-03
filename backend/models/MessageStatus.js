@@ -9,6 +9,7 @@ const schema = new mongoose.Schema({
   phone: String,
   status: { type: String, enum: ['accepted', 'sent', 'delivered', 'read', 'failed'], default: 'accepted' },
   error: String,
+  reaction: String,
   text: String,                 // panelden sohbet yoluyla gönderilen serbest metin
   updatedAt: { type: Date, default: Date.now },
   createdAt: { type: Date, default: Date.now }

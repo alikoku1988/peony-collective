@@ -160,6 +160,19 @@ tr:hover td { background:var(--blush); }
 .bubble .err{font-size:11px;color:#dc2626;margin-top:3px}
 .chat-media{display:block;max-width:100%;max-height:340px;border-radius:10px;margin-bottom:4px;cursor:pointer;background:#f3e8ee;min-height:60px}
 .chat-file{display:block;color:var(--rose-dark);text-decoration:underline;margin-bottom:4px}
+.thread-tabs{display:flex;gap:6px;margin:4px 0 8px;flex-wrap:wrap}
+.tt{border:1px solid var(--border);background:#fff;border-radius:20px;padding:5px 12px;font-size:12.5px;cursor:pointer;color:var(--text-mid)}
+.tt.on{background:var(--rose);color:#fff;border-color:var(--rose)}
+.chat-meta a{color:var(--rose-dark);text-decoration:none;font-weight:500}
+.chip{display:inline-block;background:var(--rose-light);color:var(--rose-dark);border-radius:12px;padding:2px 9px;font-size:11.5px;margin:2px 3px 2px 0}
+.chat-meta{padding:8px 0 0;font-size:12.5px;color:var(--text-soft);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chat-quick{display:flex;gap:6px;overflow-x:auto;padding:10px 0 2px;-webkit-overflow-scrolling:touch}
+.qr{flex:0 0 auto;border:1px solid var(--border);background:#fff;border-radius:16px;padding:5px 12px;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.qr:hover{background:var(--blush)}
+.react{position:relative;display:inline-block;margin:-6px 0 0 8px;background:#fff;border-radius:12px;padding:0 6px;font-size:14px;box-shadow:0 1px 3px rgba(0,0,0,.15);align-self:flex-end}
+.rep-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.rep-box{background:var(--blush);border-radius:10px;padding:8px;text-align:center}
+.rep-box b{display:block;font-size:20px}
 .chat-day{align-self:center;font-size:11px;color:var(--text-soft);background:#fff;border-radius:10px;padding:2px 10px;margin:6px 0}
 .chat-note{margin-top:10px;padding:8px 12px;border-radius:10px;background:#fff7ed;color:#c2410c;font-size:12.5px}
 .chat-input{display:flex;gap:8px;margin-top:12px;align-items:flex-end}
@@ -674,6 +687,7 @@ tr:hover td { background:var(--blush); }
             </div>
             <button class="btn btn-outline" style="width:100%;margin-bottom:8px" onclick="sendTest()">🧪 Önce Kendime Test Gönder</button>
             <button class="btn btn-rose" style="width:100%" onclick="startBulkSend()">🚀 Gönderimi Başlat</button>
+            <div style="text-align:center;margin-top:8px"><a href="#" style="font-size:12.5px;color:var(--text-soft)" onclick="openSendSettings();return false">⚙️ Günlük limit ve gönderim saatleri</a></div>
           </div>
         </div>
         <div>
@@ -779,6 +793,11 @@ tr:hover td { background:var(--blush); }
             <button class="btn btn-outline btn-sm" onclick="loadIncoming()">Şimdi yenile</button>
           </div>
         </div>
+        <div id="thread-tabs" class="thread-tabs">
+          <span class="tt on" data-f="all" onclick="setThreadFilter('all')">Tümü</span>
+          <span class="tt" data-f="unread" onclick="setThreadFilter('unread')">Okunmamış</span>
+          <span class="tt" data-f="waiting" onclick="setThreadFilter('waiting')">Yanıt bekleyen</span>
+        </div>
         <div id="incoming-list">
           <p style="color:var(--text-soft);font-size:13px;padding:20px">Yükleniyor...</p>
         </div>
@@ -787,8 +806,10 @@ tr:hover td { background:var(--blush); }
             <button class="btn btn-outline btn-sm" onclick="closeChat()">← Sohbetler</button>
             <div style="min-width:0"><strong id="chat-name" style="font-size:15px"></strong><div id="chat-phone" style="font-size:12px;color:var(--text-soft)"></div></div>
           </div>
+          <div id="chat-meta" class="chat-meta"></div>
           <div id="chat-body" class="chat-body"></div>
           <div id="chat-note" class="chat-note" style="display:none">⏳ Son mesajdan bu yana 24 saat geçti: serbest metin gönderilemez, yalnızca şablon gönderilebilir.</div>
+          <div id="chat-quick" class="chat-quick"></div>
           <div class="chat-input">
             <textarea id="chat-text" class="textarea" rows="1" placeholder="Mesaj yazın..."></textarea>
             <button class="btn btn-rose" id="chat-send" onclick="sendChat()">Gönder</button>
@@ -915,6 +936,25 @@ tr:hover td { background:var(--blush); }
     <div class="modal-actions">
       <button class="btn btn-outline" onclick="closeModal('send-confirm-modal')">Vazgeç</button>
       <button class="btn btn-rose" id="send-confirm-btn" onclick="confirmSend()">Gönder</button>
+    </div>
+  </div>
+</div>
+
+<!-- Send settings Modal -->
+<div class="modal-overlay" id="send-settings-modal">
+  <div class="modal">
+    <h2>⚙️ Gönderim ayarları</h2>
+    <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">Hesap kalitesini korumak için gönderimi sınırlayın. Limit ya da saat dışında kalan kişiler için gönderim durur ve uygun olunca kendiliğinden devam eder.</p>
+    <label class="form-label">Günlük en fazla kişi sayısı</label>
+    <input class="input" type="number" id="set-limit" min="1" style="margin-bottom:10px">
+    <label style="display:flex;gap:8px;align-items:center;font-size:13.5px;margin-bottom:8px"><input type="checkbox" id="set-win-on" style="accent-color:var(--rose)"> Yalnızca belirli saatlerde gönder</label>
+    <div style="display:flex;gap:8px;align-items:center;font-size:13.5px;margin-bottom:14px">
+      <input class="input" type="number" id="set-win-start" min="0" max="23" style="width:80px"> -
+      <input class="input" type="number" id="set-win-end" min="1" max="24" style="width:80px"> (İstanbul saati)
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-outline" onclick="closeModal('send-settings-modal')">Kapat</button>
+      <button class="btn btn-rose" onclick="saveSendSettings()">Kaydet</button>
     </div>
   </div>
 </div>
@@ -1200,7 +1240,8 @@ async function loadDashboard() {
 }
 
 // ========== INCOMING MESSAGES ==========
-let lastIncomingSig = '', openChatPhone = null, lastChatSig = '';
+let lastIncomingSig = '', openChatPhone = null, lastChatSig = '', threadFilter = 'all';
+function setThreadFilter(f) { threadFilter = f; lastIncomingSig = ''; loadIncoming(); }
 async function loadIncoming(silent) {
   if (openChatPhone) { loadChat(true); }
   const el = document.getElementById('incoming-list');
@@ -1208,11 +1249,13 @@ async function loadIncoming(silent) {
   try {
     const [data, th] = await Promise.all([api('GET', '/api/incoming?limit=100'), api('GET', '/api/incoming/threads')]);
     updateUnreadBadge(data.messages?.filter(m => !m.isRead).length || 0);
-    const threads = th.threads || [];
-    const sig = threads.map(t => t.phone + t.unread + t.lastAt).join(',');
+    const all = th.threads || [];
+    const threads = all.filter(t => threadFilter === 'unread' ? t.unread > 0 : threadFilter === 'waiting' ? t.lastDir === 'in' : true);
+    document.querySelectorAll('#thread-tabs .tt').forEach(x => x.classList.toggle('on', x.dataset.f === threadFilter));
+    const sig = threadFilter + threads.map(t => t.phone + t.unread + t.lastAt + (t.labels || []).join('')).join(',');
     if (silent && sig === lastIncomingSig) return;   // değişiklik yoksa ekranı yeniden çizme
     lastIncomingSig = sig;
-    if (!threads.length) { el.innerHTML = '<p style="color:var(--text-soft);font-size:13px;padding:20px;text-align:center">📭 Henüz gelen mesaj yok</p>'; return; }
+    if (!threads.length) { el.innerHTML = '<p style="color:var(--text-soft);font-size:13px;padding:20px;text-align:center">📭 ' + (threadFilter === 'all' ? 'Henüz gelen mesaj yok' : 'Bu filtrede sohbet yok') + '</p>'; return; }
     el.innerHTML = threads.map(t => `
       <div class="thread-row ${t.unread ? 'unread' : ''}" onclick="openChat('${t.phone}')">
         <div class="thread-avatar">${esc((t.name || '?')[0]?.toUpperCase())}</div>
@@ -1221,7 +1264,7 @@ async function loadIncoming(silent) {
             <strong style="font-size:14px">${esc(t.name)}</strong>
             <span style="font-size:11px;color:var(--text-soft);margin-left:auto;white-space:nowrap">${formatDate(t.lastAt)}</span>
           </div>
-          <div style="font-size:12px;color:var(--text-soft)">📱 ${esc(t.phone)}</div>
+          <div style="font-size:12px;color:var(--text-soft)">📱 ${esc(t.phone)} ${(t.labels || []).map(l => `<span class="chip">${esc(l)}</span>`).join('')}</div>
           <div style="font-size:13.5px;color:var(--text-mid);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.last || '—')}</div>
         </div>
         ${t.unread ? `<span style="background:var(--rose);color:#fff;border-radius:20px;padding:2px 9px;font-size:12px;font-weight:500">${t.unread}</span>` : ''}
@@ -1240,6 +1283,7 @@ async function openChat(phone) {
   document.getElementById('page-incoming').classList.add('chat-open'); window.scrollTo(0, 0);
   document.getElementById('incoming-list').style.display = 'none';
   document.getElementById('incoming-chat').style.display = 'block';
+  loadQuick();
   document.getElementById('chat-body').innerHTML = '<p style="color:var(--text-soft);font-size:13px;padding:20px">Yükleniyor...</p>';
   await loadChat(false);
   document.getElementById('chat-text').focus();
@@ -1259,7 +1303,9 @@ async function loadChat(silent) {
     document.getElementById('chat-name').textContent = d.name;
     document.getElementById('chat-phone').textContent = '📱 ' + d.phone;
     document.getElementById('chat-note').style.display = d.windowOpen ? 'none' : 'block';
-    const sig = d.items.map(i => i.id + (i.status || '')).join(',');
+    chatState = d;
+    renderChatMeta();
+    const sig = d.items.map(i => i.id + (i.status || '') + (i.reaction || '')).join(',') + (d.labels || []).join('') + d.note;
     if (silent && sig === lastChatSig) return;
     lastChatSig = sig;
     const body = document.getElementById('chat-body');
@@ -1270,7 +1316,7 @@ async function loadChat(silent) {
       if (dd !== day) { day = dd; html += `<div class="chat-day">${dd}</div>`; }
       const mediaHtml = i.media ? mediaTag(i) : '';
       const txt = i.media ? esc(i.media.caption || '') : esc(i.text);
-      html += `<div class="bubble ${i.dir}">${mediaHtml}${txt}<div class="meta">${fmtTime(i.at)}${i.dir === 'out' ? ' ' + (STATUS_TICK[i.status] || '') : ''}</div>${i.error ? `<div class="err">${esc(i.error)}</div>` : ''}</div>`;
+      html += `<div class="bubble ${i.dir}">${mediaHtml}${txt}<div class="meta">${fmtTime(i.at)}${i.dir === 'out' ? ' ' + (STATUS_TICK[i.status] || '') : ''}</div>${i.error ? `<div class="err">${esc(i.errorTr || i.error)}</div>` : ''}</div>${i.reaction ? `<span class="react">${esc(i.reaction)}</span>` : ''}`;
     });
     body.innerHTML = html || '<p style="color:var(--text-soft);font-size:13px;padding:20px;text-align:center">Henüz mesaj yok</p>';
     hydrateMedia();
@@ -1303,6 +1349,40 @@ async function downloadMedia(id, a) {
   try { const u = await mediaUrl(id); const l = document.createElement('a'); l.href = u; l.download = a.dataset.name; l.click(); } catch (e) { toast('Dosya açılamadı', 'error'); }
   return false;
 }
+let chatState = null, quickReplies = [];
+function renderChatMeta() {
+  const d = chatState; if (!d) return;
+  document.getElementById('chat-meta').innerHTML =
+    (d.labels || []).map(l => `<span class="chip">${esc(l)}</span>`).join('') +
+    (d.note ? `<span>📝 ${esc(d.note)}</span>` : '') +
+    (d.hasContact ? `<a href="#" onclick="editChatLabels();return false">🏷️ Etiket</a> · <a href="#" onclick="editChatNote();return false">📝 Not</a>` : '<span>(Kişi listenizde kayıtlı değil)</span>');
+}
+async function editChatLabels() {
+  const v = prompt('Etiketler (virgülle ayırın). Örn: Sipariş verdi, Takip et', (chatState.labels || []).join(', '));
+  if (v === null) return;
+  const r = await api('PUT', `/api/incoming/thread/${openChatPhone}/meta`, { labels: v.split(',') });
+  if (r.error) return toast(r.error, 'error'); lastChatSig = ''; loadChat(false);
+}
+async function editChatNote() {
+  const v = prompt('Bu kişi için not:', chatState.note || '');
+  if (v === null) return;
+  const r = await api('PUT', `/api/incoming/thread/${openChatPhone}/meta`, { note: v });
+  if (r.error) return toast(r.error, 'error'); lastChatSig = ''; loadChat(false);
+}
+async function loadQuick() {
+  quickReplies = await api('GET', '/api/incoming/quick-replies').catch(() => []);
+  if (!Array.isArray(quickReplies)) quickReplies = [];
+  document.getElementById('chat-quick').innerHTML = quickReplies.map(q => `<span class="qr" onclick="useQuick('${q._id}')" title="${esc(q.text)}">${esc(q.title)} <a href="#" onclick="event.stopPropagation();delQuick('${q._id}');return false" style="color:var(--text-soft);margin-left:4px">×</a></span>`).join('') + '<span class="qr" onclick="addQuick()">＋ Hızlı yanıt ekle</span>';
+}
+function useQuick(id) { const q = quickReplies.find(x => x._id === id); const ta = document.getElementById('chat-text'); if (q) { ta.value = q.text; ta.focus(); ta.dispatchEvent(new Event('input')); } }
+async function addQuick() {
+  const title = prompt('Kısa başlık (örn: Kargo bilgisi):'); if (!title) return;
+  const text = prompt('Gönderilecek metin:'); if (!text) return;
+  const r = await api('POST', '/api/incoming/quick-replies', { title, text });
+  if (r.error) toast(r.error, 'error'); loadQuick();
+}
+async function delQuick(id) { if (!confirm('Bu hızlı yanıt silinsin mi?')) return; await api('DELETE', `/api/incoming/quick-replies/${id}`); loadQuick(); }
+function openChatFor(phone) { showPage('incoming'); setTimeout(() => openChat(phone), 50); }
 async function sendChat() {
   const ta = document.getElementById('chat-text'), btn = document.getElementById('chat-send');
   const message = ta.value.trim(); if (!message || !openChatPhone) return;
@@ -1650,7 +1730,7 @@ async function loadContacts(page = 1) {
       <td style="font-family:monospace;font-size:13px">${esc(c.phone)}</td>
       <td>${c.groups?.map(g => `<span class="badge badge-rose" style="margin-right:4px">${g.name}</span>`).join('') || '—'}</td>
       <td style="color:var(--text-soft)">${formatDate(c.createdAt)}</td>
-      <td style="white-space:nowrap"><button class="btn btn-outline btn-sm" onclick="toggleOptOut('${c._id}', ${!c.optedOut})">${c.optedOut ? 'Geri ekle' : '🚫 Çıkar'}</button> <button class="btn btn-danger btn-sm" onclick="deleteContact('${c._id}')">Sil</button></td>
+      <td style="white-space:nowrap"><button class="btn btn-outline btn-sm" title="Sohbeti aç" onclick="openChatFor('${c.phone}')">💬</button> <button class="btn btn-outline btn-sm" onclick="toggleOptOut('${c._id}', ${!c.optedOut})">${c.optedOut ? 'Geri ekle' : '🚫 Çıkar'}</button> <button class="btn btn-danger btn-sm" onclick="deleteContact('${c._id}')">Sil</button></td>
     </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text-soft)">Kişi bulunamadı</td></tr>';
     
     renderPagination('contacts-pagination', data.page, data.pages, loadContacts);
@@ -2145,7 +2225,7 @@ async function runBulkSend() {
   document.getElementById('prog-sent').textContent = '0';
   document.getElementById('prog-failed').textContent = '0';
 
-  const body = { message, groupIds, contactIds, messageType: sendMode, templateName, templateLanguage, mediaId, headerFormat };
+  const body = { message, groupIds, contactIds, messageType: sendMode, templateName, templateLanguage, mediaId, headerFormat, ...sendOpts };
   const res = await fetch(`${API}/api/messages/bulk`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -2181,16 +2261,43 @@ async function startBulkSend() {
   if (!groupIds.length && !contactIds.length) { toast('Lütfen en az bir grup veya kişi seçin', 'error'); return; }
   if (sendMode === 'text' && !message) { toast('Mesaj yazın', 'error'); return; }
   if (sendMode === 'template' && !templateName) { toast('Şablon seçin', 'error'); return; }
-  const p = await api('POST', '/api/messages/preview', { groupIds, contactIds });
+  await renderSendPreview(groupIds, contactIds, templateName, message);
+}
+let sendOpts = { skipRecent: true, skipRisky: true };
+async function renderSendPreview(groupIds, contactIds, templateName, message) {
+  const p = await api('POST', '/api/messages/preview', { groupIds, contactIds, ...sendOpts });
   if (p.error) { toast(p.error, 'error'); return; }
+  const over = p.sendable > p.remainingToday;
+  const args = `${JSON.stringify(groupIds)},${JSON.stringify(contactIds)},${JSON.stringify(templateName)},${JSON.stringify(message || '')}`.replace(/"/g, '&quot;');
   document.getElementById('send-confirm-body').innerHTML =
     `<div>📨 Gönderilecek: <strong>${p.sendable}</strong> kişi</div>
-     <div>⏱️ Tahmini süre: <strong>~${p.estimatedMinutes} dk</strong> (mesajlar arası 15-25 sn) — sekmeyi açık tutun</div>
+     <div>⏱️ Tahmini süre: <strong>~${p.estimatedMinutes} dk</strong> (mesajlar arası 15-25 sn). Gönderim sunucuda sürer, sekmeyi kapatabilirsiniz.</div>
+     <div style="background:var(--blush);border-radius:10px;padding:8px 12px;margin:8px 0;font-size:13px">
+       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" ${sendOpts.skipRecent ? 'checked' : ''} onchange="sendOpts.skipRecent=this.checked;renderSendPreview(${args})" style="accent-color:var(--rose)"> Son 7 günde pazarlama mesajı almışları atla <strong>(${p.recent})</strong></label>
+       <label style="display:flex;gap:8px;align-items:center;margin-top:4px"><input type="checkbox" ${sendOpts.skipRisky ? 'checked' : ''} onchange="sendOpts.skipRisky=this.checked;renderSendPreview(${args})" style="accent-color:var(--rose)"> Meta'nın tekrar tekrar teslim etmediği riskli kişileri atla <strong>(${p.risky})</strong></label>
+     </div>
+     <div style="font-size:13px;${over || !p.windowOpen ? 'color:#c2410c' : 'color:var(--text-soft)'}">📅 Bugün ${p.sentToday} kişiye gönderildi, günlük limit ${p.dailyLimit} (kalan <strong>${p.remainingToday}</strong>).${p.windowEnabled ? ` Gönderim saatleri ${p.windowStart}:00-${p.windowEnd}:00${p.windowOpen ? '' : ' (şu an dışında)'}.` : ''}
+       ${over ? '<br>Kalan kişiler için gönderim durur ve sonraki gün <strong>otomatik devam eder</strong>.' : ''}
+       ${!p.windowOpen ? '<br>Gönderim saat penceresi açılınca <strong>otomatik başlar</strong>.' : ''}
+       <a href="#" onclick="openSendSettings();return false">Ayarları değiştir</a></div>
      ${p.optedOut ? `<div style="color:var(--text-soft)">🚫 Listeden çıkmış, atlanacak: <strong>${p.optedOut}</strong></div>` : ''}
      ${p.invalid ? `<div style="color:#b91c1c">⚠️ Geçersiz numara, gönderilemeyecek: <strong>${p.invalid}</strong></div>` : ''}
      <div style="margin-top:6px">${sendMode === 'template' ? '📋 Şablon: <strong>' + esc(templateName) + '</strong>' : '💬 Metin mesajı (yalnızca son 24 saatte yazan kişilere ulaşır)'}</div>`;
   document.getElementById('send-confirm-btn').disabled = p.sendable === 0;
   openModal('send-confirm-modal');
+}
+async function openSendSettings() {
+  const st = await api('GET', '/api/settings');
+  document.getElementById('set-limit').value = st.dailyLimit;
+  document.getElementById('set-win-on').checked = st.windowEnabled;
+  document.getElementById('set-win-start').value = st.windowStart;
+  document.getElementById('set-win-end').value = st.windowEnd;
+  openModal('send-settings-modal');
+}
+async function saveSendSettings() {
+  const r = await api('PUT', '/api/settings', { dailyLimit: document.getElementById('set-limit').value, windowEnabled: document.getElementById('set-win-on').checked, windowStart: document.getElementById('set-win-start').value, windowEnd: document.getElementById('set-win-end').value });
+  if (r.error) { toast(r.error, 'error'); return; }
+  closeModal('send-settings-modal'); toast('Ayarlar kaydedildi', 'success');
 }
 function confirmSend() { closeModal('send-confirm-modal'); runBulkSend(); }
 
@@ -2231,6 +2338,11 @@ function handleSendEvent(ev) {
     document.getElementById('progress-text').textContent = `Tamamlandı! ${ev.sent} gönderildi, ${ev.failed} başarısız`;
     document.getElementById('waiting-msg').textContent = '';
     toast(`Gönderim tamamlandı: ${ev.sent} başarılı`, 'success');
+  } else if (ev.type === 'paused') {
+    document.getElementById('stop-btn').style.display = 'none';
+    document.getElementById('progress-text').textContent = `Beklemede: ${ev.sent} gönderildi`;
+    document.getElementById('waiting-msg').textContent = '⏸ ' + ev.message;
+    toast('Gönderim beklemeye alındı, otomatik devam edecek', 'success');
   } else if (ev.type === 'error') {
     document.getElementById('stop-btn').style.display = 'none';
     toast(ev.message, 'error');
@@ -2409,12 +2521,17 @@ async function resumeLog(id, remaining) {
 }
 const ST_LABEL = { accepted:'⏳ Meta kabul etti', sent:'📤 Gönderildi', delivered:'✅ Teslim edildi', read:'👁️ Okundu', failed:'❌ Başarısız' };
 async function showLogDetails(id) {
-  const items = await api('GET', `/api/messages/logs/${id}/details`);
-  document.getElementById('invalid-list').innerHTML = items.length
+  const [items, rep] = await Promise.all([api('GET', `/api/messages/logs/${id}/details`), api('GET', `/api/messages/logs/${id}/report`)]);
+  const repHtml = rep && !rep.error ? `<div class="rep-grid">
+      <div class="rep-box"><b>${rep.total}</b>Hedef</div><div class="rep-box"><b>${rep.processed}</b>İşlenen</div><div class="rep-box"><b>${rep.remaining}</b>Kalan</div>
+      <div class="rep-box"><b>${rep.delivered}</b>Teslim (%${rep.deliveredRate})</div><div class="rep-box"><b>${rep.read}</b>Okundu (%${rep.readRate})</div><div class="rep-box"><b>${rep.replies}</b>Yanıt veren</div></div>
+      ${rep.pausedReason ? `<div style="color:#c2410c;font-size:13px;margin-bottom:6px">⏸ ${esc(rep.pausedReason)}</div>` : ''}
+      ${rep.errors.length ? '<div style="font-size:13px;margin-bottom:8px"><strong>Hatalar</strong>' + rep.errors.map(e => `<div>• <strong>${e.count}</strong> kişi: ${esc(e.text || e.code)}</div>`).join('') + '</div>' : ''}` : '';
+  document.getElementById('invalid-list').innerHTML = repHtml + (items.length
     ? '<table style="width:100%"><tr><th align=left>İsim</th><th align=left>Numara</th><th align=left>Durum</th></tr>' +
-      items.map(i => `<tr><td>${esc(i.name)}</td><td style="font-family:monospace">${esc(i.phone)}</td><td>${ST_LABEL[i.status]||i.status}${i.error ? ' <span style="color:#b91c1c">'+esc(i.error)+'</span>' : ''}</td></tr>`).join('') + '</table>'
-    : 'Kayıt yok';
-  document.querySelector('#invalid-modal h2').textContent = '📨 Gönderim Detayı';
+      items.map(i => `<tr><td>${esc(i.name)}</td><td style="font-family:monospace">${esc(i.phone)}</td><td>${ST_LABEL[i.status]||i.status}${i.error ? ' <span style="color:#b91c1c">'+esc(i.errorTr || i.error)+'</span>' : ''}</td></tr>`).join('') + '</table>'
+    : 'Kayıt yok');
+  document.querySelector('#invalid-modal h2').textContent = '📊 Gönderim Raporu';
   document.querySelector('#invalid-modal p').textContent = '“Meta kabul etti” bir süre sonra Teslim/Okundu olmazsa mesaj ulaşmamış demektir.';
   openModal('invalid-modal');
 }
@@ -2467,8 +2584,8 @@ function formatDate(d) {
 }
 
 function statusBadge(status) {
-  const map = { pending:'badge-orange', processing:'badge-rose', completed:'badge-green', failed:'badge-gray', stopped:'badge-orange', interrupted:'badge-orange' };
-  const label = { pending:'Bekliyor', processing:'İşleniyor', completed:'Tamamlandı', failed:'Başarısız', stopped:'Durduruldu', interrupted:'Yarıda kesildi' };
+  const map = { pending:'badge-orange', processing:'badge-rose', completed:'badge-green', failed:'badge-gray', stopped:'badge-orange', interrupted:'badge-orange', paused:'badge-orange' };
+  const label = { pending:'Bekliyor', processing:'İşleniyor', completed:'Tamamlandı', failed:'Başarısız', stopped:'Durduruldu', interrupted:'Yarıda kesildi', paused:'⏸ Beklemede' };
   return `<span class="badge ${map[status]||'badge-gray'}">${label[status]||status}</span>`;
 }
 

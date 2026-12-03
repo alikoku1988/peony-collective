@@ -5,6 +5,7 @@ const MessageStatus = require('../models/MessageStatus');
 const MessageLog = require('../models/MessageLog');
 const Contact = require('../models/Contact');
 const IncomingMedia = require('../models/IncomingMedia');
+const QuickReply = require('../models/QuickReply');
 const authMiddleware = require('../middleware/auth');
 const router = express.Router();
 
@@ -18,8 +19,9 @@ router.get('/threads', authMiddleware, async (req, res) => {
       { $sort: { lastAt: -1 } }, { $limit: 300 }
     ]);
     const phones = agg.map(a => a._id);
-    const contacts = await Contact.find({ phone: { $in: phones } }, 'name phone');
+    const contacts = await Contact.find({ phone: { $in: phones } }, 'name phone labels note');
     const cname = Object.fromEntries(contacts.map(c => [c.phone, c.name]));
+    const cmeta = Object.fromEntries(contacts.map(c => [c.phone, { labels: c.labels || [], note: c.note || '' }]));
     // Son giden mesaj bu kişiye daha yeniyse onu özet olarak göster
     const outs = await MessageStatus.aggregate([
       { $match: { phone: { $in: phones } } }, { $sort: { createdAt: -1 } },
@@ -34,7 +36,7 @@ router.get('/threads', authMiddleware, async (req, res) => {
       const outLabel = o ? (o.text || (l ? (l.templateName ? `Şablon: ${l.templateName}` : l.message) : null) || 'Mesaj') : '';
       // Okunmamış gelen mesaj varsa her zaman onu göster (bildirimle aynı içerik)
       const showOut = outNewer && !a.unread;
-      return { phone: a._id, name: cname[a._id] || a.name, last: showOut ? '↗ ' + outLabel : a.last, lastAt: showOut ? o.at : a.lastAt, unread: a.unread, count: a.count };
+      return { phone: a._id, name: cname[a._id] || a.name, labels: cmeta[a._id]?.labels || [], lastDir: outNewer ? 'out' : 'in', last: showOut ? '↗ ' + outLabel : a.last, lastAt: showOut ? o.at : a.lastAt, unread: a.unread, count: a.count };
     }).sort((x, y) => new Date(y.lastAt) - new Date(x.lastAt)) });
   } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
 });
@@ -46,19 +48,19 @@ router.get('/thread/:phone', authMiddleware, async (req, res) => {
     const [ins, outs, contact] = await Promise.all([
       IncomingMessage.find({ from: phone }).sort({ createdAt: 1 }).limit(500),
       MessageStatus.find({ phone }).sort({ createdAt: 1 }).limit(500),
-      Contact.findOne({ phone }, 'name')
+      Contact.findOne({ phone }, 'name labels note')
     ]);
     const logIds = [...new Set(outs.filter(o => !o.text && o.log).map(o => String(o.log)))];
     const logs = await MessageLog.find({ _id: { $in: logIds } }, 'message templateName');
     const logBy = Object.fromEntries(logs.map(l => [String(l._id), l]));
     const items = [
-      ...ins.map(m => ({ id: m._id, dir: 'in', text: m.message || '—', at: m.createdAt, type: m.type, media: m.hasMedia ? { mime: m.mediaMime, name: m.mediaName, caption: m.caption } : null })),
-      ...outs.map(o => { const l = o.log && logBy[String(o.log)]; return { id: o._id, dir: 'out', text: o.text || (o.name === 'TEST' ? '📋 Test gönderimi' : l ? (l.templateName ? `📋 Şablon: ${l.templateName}` + (l.message ? `\n${l.message}` : '') : l.message) : 'Mesaj'), at: o.createdAt, status: o.status, error: o.error }; })
+      ...ins.filter(m => m.type !== 'reaction').map(m => ({ id: m._id, dir: 'in', text: m.message || '—', at: m.createdAt, type: m.type, media: m.hasMedia ? { mime: m.mediaMime, name: m.mediaName, caption: m.caption } : null })),
+      ...outs.map(o => { const l = o.log && logBy[String(o.log)]; return { id: o._id, dir: 'out', text: o.text || (o.name === 'TEST' ? '📋 Test gönderimi' : l ? (l.templateName ? `📋 Şablon: ${l.templateName}` + (l.message ? `\n${l.message}` : '') : l.message) : 'Mesaj'), at: o.createdAt, status: o.status, error: o.error, reaction: o.reaction || null }; })
     ].sort((a, b) => new Date(a.at) - new Date(b.at));
     await IncomingMessage.updateMany({ from: phone, isRead: false }, { isRead: true });
     const last = ins[ins.length - 1];
     const lastInAt = last ? last.createdAt : null;
-    res.json({ phone, name: contact?.name || last?.name || phone, items, windowOpen: !!lastInAt && (Date.now() - new Date(lastInAt)) < 24 * 3600 * 1000, lastInAt });
+    res.json({ phone, name: contact?.name || last?.name || phone, labels: contact?.labels || [], note: contact?.note || '', hasContact: !!contact, items, windowOpen: !!lastInAt && (Date.now() - new Date(lastInAt)) < 24 * 3600 * 1000, lastInAt });
   } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
 });
 
@@ -72,6 +74,27 @@ router.get('/media/:msgId', authMiddleware, async (req, res) => {
     res.send(m.data);
   } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
 });
+
+// Kişi etiketi / notu
+router.put('/thread/:phone/meta', authMiddleware, async (req, res) => {
+  try {
+    const upd = {};
+    if (Array.isArray(req.body.labels)) upd.labels = req.body.labels.map(x => String(x).trim()).filter(Boolean).slice(0, 10);
+    if (typeof req.body.note === 'string') upd.note = req.body.note.slice(0, 500);
+    const c = await Contact.findOneAndUpdate({ phone: req.params.phone }, upd, { new: true });
+    if (!c) return res.status(404).json({ error: 'Bu numara kişi listenizde kayıtlı değil' });
+    res.json({ labels: c.labels, note: c.note });
+  } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
+});
+
+// Hızlı yanıtlar
+router.get('/quick-replies', authMiddleware, async (req, res) => res.json(await QuickReply.find().sort({ createdAt: 1 })));
+router.post('/quick-replies', authMiddleware, async (req, res) => {
+  const { title, text } = req.body;
+  if (!title || !text) return res.status(400).json({ error: 'Başlık ve metin gerekli' });
+  res.json(await QuickReply.create({ title: String(title).slice(0, 30), text: String(text).slice(0, 1000) }));
+});
+router.delete('/quick-replies/:id', authMiddleware, async (req, res) => { await QuickReply.deleteOne({ _id: req.params.id }); res.json({ success: true }); });
 
 // Sohbetten serbest metin gönder
 router.post('/thread/:phone/send', authMiddleware, async (req, res) => {
