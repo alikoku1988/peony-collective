@@ -2232,6 +2232,7 @@ function handleSendEvent(ev) {
     document.getElementById('waiting-msg').textContent = '';
     toast(`Gönderim tamamlandı: ${ev.sent} başarılı`, 'success');
   } else if (ev.type === 'error') {
+    document.getElementById('stop-btn').style.display = 'none';
     toast(ev.message, 'error');
   }
 }
@@ -2395,11 +2396,17 @@ async function loadLogs() {
     <td style="color:#22c55e"><strong>${delivered}</strong></td>
     <td style="color:#3b82f6">${read}</td>
     <td style="color:#ef4444">${Math.max(l.failedCount||0, d.failed||0)}</td>
-    <td>${statusBadge(l.status)}</td>
+    <td>${statusBadge(l.status)}${l.active ? ' <span style="font-size:11px;color:var(--text-soft)">🔄 sürüyor</span>' : (l.remaining > 0 && ['stopped','interrupted','processing'].includes(l.status) ? `<div><button class="btn btn-rose btn-sm" style="margin-top:4px;padding:3px 8px;font-size:11px" onclick="event.stopPropagation();resumeLog('${l._id}',${l.remaining})">▶ Kalan ${l.remaining} kişiye devam et</button></div>` : '')}</td>
     <td style="color:var(--text-soft)">${formatDate(l.createdAt)}</td>
   </tr>`; }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--text-soft)">Henüz gönderim yok</td></tr>';
 }
 
+async function resumeLog(id, remaining) {
+  if (!confirm(`Bu gönderimde henüz işlem görmemiş ${remaining} kişiye aynı şablon gönderilecek (yaklaşık ${Math.ceil(remaining * 20 / 60)} dk, arka planda). Devam edilsin mi?\n\nNot: Daha önce işlem görenlere tekrar gönderilmez.`)) return;
+  const r = await api('POST', `/api/messages/logs/${id}/resume`, { templateLanguage: 'tr' });
+  if (r.error) { toast(r.error, 'error'); return; }
+  toast('Gönderim arka planda devam ediyor 🌸', 'success'); loadLogs();
+}
 const ST_LABEL = { accepted:'⏳ Meta kabul etti', sent:'📤 Gönderildi', delivered:'✅ Teslim edildi', read:'👁️ Okundu', failed:'❌ Başarısız' };
 async function showLogDetails(id) {
   const items = await api('GET', `/api/messages/logs/${id}/details`);
@@ -2460,8 +2467,8 @@ function formatDate(d) {
 }
 
 function statusBadge(status) {
-  const map = { pending:'badge-orange', processing:'badge-rose', completed:'badge-green', failed:'badge-gray' };
-  const label = { pending:'Bekliyor', processing:'İşleniyor', completed:'Tamamlandı', failed:'Başarısız' };
+  const map = { pending:'badge-orange', processing:'badge-rose', completed:'badge-green', failed:'badge-gray', stopped:'badge-orange', interrupted:'badge-orange' };
+  const label = { pending:'Bekliyor', processing:'İşleniyor', completed:'Tamamlandı', failed:'Başarısız', stopped:'Durduruldu', interrupted:'Yarıda kesildi' };
   return `<span class="badge ${map[status]||'badge-gray'}">${label[status]||status}</span>`;
 }
 

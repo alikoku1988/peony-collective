@@ -28,6 +28,7 @@ app.use(express.static(path.join(__dirname, '../frontend/public')));
 app.use('/api/auth', authRoutes);
 app.use('/api/contacts', contactRoutes);
 app.use('/api/groups', groupRoutes);
+app.get('/health', (req, res) => res.send('ok'));
 app.use('/api/messages', messageRoutes);
 app.use('/api/templates', templateRoutes);
 app.use('/api/scheduled', scheduledRoutes);
@@ -42,7 +43,7 @@ app.get('*', (req, res) => {
 
 // MongoDB connection
 mongoose.connect(process.env.MONGODB_URI)
-  .then(() => console.log('✅ MongoDB connected'))
+  .then(() => { console.log('✅ MongoDB connected'); messageRoutes.resumeJobs(); })
   .catch(err => console.error('❌ MongoDB error:', err));
 
 // Cron: process scheduled messages every minute

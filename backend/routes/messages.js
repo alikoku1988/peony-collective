@@ -97,8 +97,8 @@ router.get('/logs', authMiddleware, async (req, res) => {
     ]);
     for (const l of logs) l.delivery = { accepted: 0, sent: 0, delivered: 0, read: 0, failed: 0 };
     const byId = Object.fromEntries(logs.map(l => [String(l._id), l]));
-    for (const a of agg) { const l = byId[String(a._id.log)]; if (l) l.delivery[a._id.status] = a.n; }
-    res.json(logs);
+    for (const a of agg) { const l = byId[String(a._id.log)]; if (l) { l.delivery[a._id.status] = a.n; l.processed = (l.processed || 0) + a.n; } }
+    res.json(logs.map(l => ({ ...l, processed: l.processed || 0, remaining: Math.max((l.totalContacts || 0) - (l.processed || 0), 0), active: activeJobs.has(String(l._id)) })));
   } catch (e) {
     res.status(500).json({ error: 'Sunucu hatası' });
   }
@@ -167,90 +167,143 @@ router.post('/bulk/:logId/stop', authMiddleware, (req, res) => {
   res.json({ success: true });
 });
 
-// Send bulk message with SSE progress
+// ---- Arka planda çalışan, kesilirse kaldığı yerden devam edebilen toplu gönderim ----
+const activeJobs = new Map();   // logId -> { emit }
+const SOFT_ERR = /131049|131026|130472|131050/;   // alıcıya bağlı, beklenen hatalar
+
+async function runJob(logId, emit = () => {}) {
+  const id = String(logId);
+  if (activeJobs.has(id)) return;
+  activeJobs.set(id, true);
+  try {
+    const log = await MessageLog.findById(logId);
+    if (!log || !log.job) return;
+    const job = log.job;
+    const prev = await MessageStatus.find({ log: logId }, 'contact status');
+    const done = new Set(prev.map(p => String(p.contact)));
+    let sent = prev.filter(p => p.status !== 'failed').length;
+    let failed = prev.filter(p => p.status === 'failed').length;
+    const order = new Map(log.contacts.map((c, i) => [String(c), i]));
+    const contacts = (await Contact.find({ _id: { $in: log.contacts } }))
+      .filter(c => !done.has(String(c._id)) && !c.optedOut)
+      .sort((x, y) => order.get(String(x._id)) - order.get(String(y._id)));
+
+    log.status = 'processing'; await log.save();
+    emit({ type: 'start', total: log.totalContacts, logId: log._id, resumed: prev.length });
+
+    let stopped = false, hardFails = 0, halted = false;
+    for (let i = 0; i < contacts.length; i++) {
+      if (stopRequests.has(id)) { stopped = true; break; }
+      const contact = contacts[i];
+      const n = normalizePhone(contact.phone);
+      const phone = n.phone;
+      try {
+        if (!n.valid) throw new Error('Geçersiz numara: ' + n.reason);
+        const waId = await sendToWhatsApp(buildPayload(phone, job));
+        await MessageStatus.create({ waMessageId: waId, log: logId, contact: contact._id, name: contact.name, phone });
+        sent++; hardFails = 0;
+        emit({ type: 'progress', current: prev.length + i + 1, total: log.totalContacts, sent, failed, contact: contact.name, status: 'success' });
+      } catch (e) {
+        const errMsg = e.response?.data?.error?.message || e.message;
+        const code = e.response?.data?.error?.code;
+        console.error(`❌ Failed to ${phone}:`, errMsg);
+        failed++;
+        try { await MessageStatus.create({ log: logId, contact: contact._id, name: contact.name, phone, status: 'failed', error: (code ? code + ': ' : '') + errMsg }); } catch (_) {}
+        emit({ type: 'progress', current: prev.length + i + 1, total: log.totalContacts, sent, failed, contact: contact.name, status: 'failed', error: errMsg });
+        if (n.valid && !SOFT_ERR.test(String(code) + errMsg)) hardFails++; else hardFails = 0;
+        if (hardFails >= 4) { halted = true; break; }   // ortak bir sorun (token, şablon, medya) varsa boşuna denemeye devam etme
+      }
+      await MessageLog.updateOne({ _id: logId }, { sentCount: sent, failedCount: failed });
+      if (i < contacts.length - 1 && n.valid) {
+        const delay = Math.floor(Math.random() * 10000) + 15000;
+        emit({ type: 'waiting', delay: Math.round(delay / 1000) });
+        const until = Date.now() + delay;
+        while (Date.now() < until && !stopRequests.has(id)) await new Promise(r2 => setTimeout(r2, 1000));
+      }
+    }
+    const final = stopped ? 'stopped' : halted ? 'interrupted' : 'completed';
+    await MessageLog.updateOne({ _id: logId }, { status: final, sentCount: sent, failedCount: failed });
+    stopRequests.delete(id);
+    emit({ type: stopped ? 'stopped' : halted ? 'error' : 'complete', sent, failed, total: log.totalContacts, message: halted ? 'Art arda hata alındığı için gönderim durduruldu (şablon/medya/token kontrol edin)' : undefined });
+  } catch (e) {
+    console.error('Job error:', e);
+    emit({ type: 'error', message: e.message });
+  } finally { activeJobs.delete(id); }
+}
+
+// Render ücretsiz katmanı uykuya dalmasın diye iş sürerken kendimize istek at
+setInterval(() => {
+  if (activeJobs.size && process.env.RENDER_EXTERNAL_URL) axios.get(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {});
+}, 8 * 60 * 1000);
+
+// Sunucu açılışında: işi olan yarım gönderimleri sürdür, işi olmayan (eski) kayıtları "kesildi" yap
+router.resumeJobs = async () => {
+  try {
+    const stuck = await MessageLog.find({ status: 'processing' });
+    for (const l of stuck) {
+      if (l.job) { console.log('▶️ Gönderim sürdürülüyor:', l._id); runJob(l._id); }
+      else await MessageLog.updateOne({ _id: l._id }, { status: 'interrupted' });
+    }
+  } catch (e) { console.error('resumeJobs error:', e.message); }
+};
+
+// Send bulk message with SSE progress (iş sunucuda sürer; tarayıcı kapansa da devam eder)
 router.post('/bulk', authMiddleware, async (req, res) => {
   const { message, contactIds, groupIds, messageType, templateName, templateLanguage, headerFormat } = req.body;
-  let mediaId = req.body.mediaId;
-
-  console.log('📤 Bulk send request:', { messageType, templateName, mediaId, contactIds: contactIds?.length, groupIds: groupIds?.length });
+  console.log('📤 Bulk send request:', { messageType, templateName, contactIds: contactIds?.length, groupIds: groupIds?.length });
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
-  res.setHeader('Access-Control-Allow-Origin', '*');
   res.flushHeaders();
-
-  const send = (data) => {
-    try { res.write(`data: ${JSON.stringify(data)}\n\n`); } catch(e) {}
-  };
+  let open = true; res.on('close', () => { open = false; });
+  const send = (data) => { if (!open) return; try { res.write(`data: ${JSON.stringify(data)}\n\n`); } catch (e) {} };
 
   try {
     const r = await resolveRecipients(contactIds, groupIds);
     const contacts = [...r.sendable, ...r.invalid];
     let hdr = {};
-    try { hdr = await resolveMedia({ messageType, templateName, mediaId, headerFormat }); }
+    try { hdr = await resolveMedia({ messageType, templateName, mediaId: req.body.mediaId, headerFormat }); }
     catch (e) { send({ type: 'error', message: 'Medya yüklenemedi: ' + (e.response?.data?.error?.message || e.message) }); return res.end(); }
-
     if (!contacts.length) {
       send({ type: 'error', message: r.optedOut.length ? 'Seçilen kişilerin hepsi listeden çıkmış' : 'Kişi bulunamadı' });
       return res.end();
     }
-
     const log = await MessageLog.create({
-      type: messageType === 'template' ? 'template' : 'bulk',
-      message, templateName,
-      totalContacts: contacts.length,
-      contacts: contacts.map(c => c._id),
-      status: 'processing'
+      type: messageType === 'template' ? 'template' : 'bulk', message, templateName,
+      totalContacts: contacts.length, contacts: contacts.map(c => c._id), status: 'processing',
+      job: { messageType, message, templateName, templateLanguage, mediaId: hdr.mediaId, headerFormat: hdr.headerFormat }
     });
-
-    send({ type: 'start', total: contacts.length, logId: log._id, skippedOptOut: r.optedOut.length });
-
-    let sent = 0, failed = 0, stopped = false;
-
-    for (let i = 0; i < contacts.length; i++) {
-      if (stopRequests.has(String(log._id))) { stopped = true; break; }
-      const contact = contacts[i];
-      const n = normalizePhone(contact.phone);
-      const phone = n.phone;
-
-      try {
-        if (!n.valid) throw new Error('Geçersiz numara: ' + n.reason);
-        const waId = await sendToWhatsApp(buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId: hdr.mediaId, headerFormat: hdr.headerFormat }));
-        await MessageStatus.create({ waMessageId: waId, log: log._id, contact: contact._id, name: contact.name, phone });
-        console.log(`✅ Accepted for ${phone} (${waId})`);
-        sent++;
-        send({ type: 'progress', current: i + 1, total: contacts.length, sent, failed, contact: contact.name, status: 'success' });
-      } catch (e) {
-        const errMsg = e.response?.data?.error?.message || e.message;
-        console.error(`❌ Failed to ${phone}:`, errMsg);
-        failed++;
-        try { await MessageStatus.create({ log: log._id, contact: contact._id, name: contact.name, phone, status: 'failed', error: errMsg }); } catch (_) {}
-        send({ type: 'progress', current: i + 1, total: contacts.length, sent, failed, contact: contact.name, status: 'failed', error: errMsg });
-      }
-
-      if (i < contacts.length - 1 && n.valid) {
-        const delay = Math.floor(Math.random() * 10000) + 15000;
-        send({ type: 'waiting', delay: Math.round(delay / 1000) });
-        // bekleme sırasında durdurma isteğini 1 sn aralıkla kontrol et
-        const until = Date.now() + delay;
-        while (Date.now() < until && !stopRequests.has(String(log._id))) await new Promise(r2 => setTimeout(r2, 1000));
-      }
-    }
-
-    log.status = stopped ? 'stopped' : 'completed';
-    log.sentCount = sent;
-    log.failedCount = failed;
-    await log.save();
-    stopRequests.delete(String(log._id));
-
-    send({ type: stopped ? 'stopped' : 'complete', sent, failed, total: contacts.length });
-    res.end();
+    runJob(log._id, ev => send(ev.type === 'start' ? { ...ev, skippedOptOut: r.optedOut.length } : ev)).then(() => { try { res.end(); } catch (e) {} });
   } catch (e) {
     console.error('Bulk send error:', e);
     send({ type: 'error', message: e.message });
     res.end();
   }
+});
+
+// Yarım kalan / durdurulan gönderime devam et (yalnızca henüz işlem görmemiş kişilere)
+router.post('/logs/:id/resume', authMiddleware, async (req, res) => {
+  try {
+    const log = await MessageLog.findById(req.params.id);
+    if (!log) return res.status(404).json({ error: 'Kayıt bulunamadı' });
+    if (activeJobs.has(String(log._id))) return res.status(400).json({ error: 'Gönderim zaten sürüyor' });
+    if (!log.job) {   // eski kayıt: parametreleri yeniden kur
+      const tmpl = log.type === 'template';
+      let hdr = {};
+      if (tmpl) { try { hdr = await resolveMedia({ messageType: 'template', templateName: log.templateName }); } catch (e) { return res.status(400).json({ error: 'Medya yüklenemedi: ' + (e.response?.data?.error?.message || e.message) }); } }
+      log.job = { messageType: tmpl ? 'template' : 'text', message: log.message, templateName: log.templateName, templateLanguage: req.body.templateLanguage || 'tr', mediaId: hdr.mediaId, headerFormat: hdr.headerFormat };
+      log.markModified('job');
+    } else if (log.job.messageType === 'template' && !log.job.mediaId) {
+      // medya kimliği süresi dolmuş olabilir: saklı dosyadan yenile
+      try { const hdr = await resolveMedia({ messageType: 'template', templateName: log.templateName }); if (hdr.mediaId) { log.job = { ...log.job, ...hdr }; log.markModified('job'); } } catch (e) {}
+    }
+    stopRequests.delete(String(log._id));
+    log.status = 'processing'; await log.save();
+    const done = await MessageStatus.countDocuments({ log: log._id });
+    runJob(log._id);
+    res.json({ success: true, remaining: Math.max(log.totalContacts - done, 0) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 module.exports = router;
