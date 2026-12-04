@@ -905,7 +905,7 @@ tr:hover td { background:var(--blush); }
       <select class="select" id="tpl-header-type" onchange="tplHeaderChange()"><option value="NONE">Yok</option><option value="TEXT">Metin</option><option value="IMAGE">Görsel</option><option value="VIDEO">Video</option><option value="DOCUMENT">Dosya</option></select>
       <input class="input" id="tpl-header-text" placeholder="Başlık metni" style="display:none;margin-top:8px" maxlength="60">
       <div id="tpl-header-file-wrap" style="display:none;margin-top:8px">
-        <input type="file" class="input" id="tpl-header-file" onchange="uploadTplSample()">
+        <input type="file" class="input" id="tpl-header-file" accept="image/jpeg,image/png,video/mp4,application/pdf" onchange="uploadTplSample()">
         <div id="tpl-header-file-status" style="font-size:12px;color:var(--text-soft);margin-top:4px">Meta'ya örnek olarak gösterilecek bir dosya seçin</div>
       </div>
     </div>
@@ -2454,6 +2454,13 @@ async function uploadTplSample() {
   const f = document.getElementById('tpl-header-file').files[0];
   const st = document.getElementById('tpl-header-file-status');
   if (!f) return;
+  const ht0 = document.getElementById('tpl-header-type').value;
+  const okT = { IMAGE: ['image/jpeg','image/png'], VIDEO: ['video/mp4'], DOCUMENT: ['application/pdf'] }[ht0] || [];
+  if (!okT.includes(f.type)) {
+    tplHandle = null; document.getElementById('tpl-header-file').value = '';
+    const hint = ht0 === 'VIDEO' ? 'Video için yalnızca MP4 (H.264) kabul edilir. GIF yüklenemez; GIF\'i MP4\'e çevirin (ör. ezgif.com/gif-to-mp4).' : ht0 === 'IMAGE' ? 'Görsel için yalnızca JPG veya PNG kabul edilir.' : 'Belge için yalnızca PDF kabul edilir.';
+    st.textContent = '❌ ' + hint; st.style.color = '#b91c1c'; return;
+  }
   st.textContent = '⏳ Yükleniyor...';
   const fd = new FormData(); fd.append('file', f);
   try {

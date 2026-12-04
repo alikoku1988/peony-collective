@@ -27,6 +27,7 @@ router.get('/', authMiddleware, async (req, res) => {
 router.post('/upload-sample', authMiddleware, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Dosya bulunamadı' });
+    if (!['image/jpeg','image/png','video/mp4','application/pdf'].includes(req.file.mimetype)) return res.status(400).json({ error: 'Dosya türü desteklenmiyor. Görsel: JPG/PNG, video: MP4, belge: PDF. GIF kabul edilmez, MP4\'e çevirin.' });
     const appId = process.env.APP_ID || '919964504401100';
     const session = await axios.post(`${GRAPH}/${appId}/uploads`, null, {
       headers: { Authorization: `OAuth ${process.env.WHATSAPP_TOKEN}` },
