@@ -36,7 +36,7 @@ router.get('/threads', authMiddleware, async (req, res) => {
       const outLabel = o ? (o.text || (l ? (l.templateName ? `Şablon: ${l.templateName}` : l.message) : null) || 'Mesaj') : '';
       // Okunmamış gelen mesaj varsa her zaman onu göster (bildirimle aynı içerik)
       const showOut = outNewer && !a.unread;
-      return { phone: a._id, name: cname[a._id] || a.name, labels: cmeta[a._id]?.labels || [], lastDir: outNewer ? 'out' : 'in', last: showOut ? '↗ ' + outLabel : a.last, lastAt: showOut ? o.at : a.lastAt, unread: a.unread, count: a.count };
+      return { phone: a._id, name: cname[a._id] || a.name, labels: cmeta[a._id]?.labels || [], lastDir: outNewer ? 'out' : 'in', last: a.last, lastIn: a.lastAt, lastOut: o && outNewer ? outLabel : '', lastOutAt: o && outNewer ? o.at : null, lastAt: outNewer ? o.at : a.lastAt, unread: a.unread, count: a.count };
     }).sort((x, y) => new Date(y.lastAt) - new Date(x.lastAt)) });
   } catch (e) { res.status(500).json({ error: 'Sunucu hatası' }); }
 });
