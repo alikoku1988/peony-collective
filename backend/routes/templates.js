@@ -6,7 +6,7 @@ const TemplateMedia = require('../models/TemplateMedia');
 const router = express.Router();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024 } });
-const GRAPH = 'https://graph.facebook.com/v18.0';
+const GRAPH = 'https://graph.facebook.com/v22.0';
 const auth = () => ({ Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` });
 const metaError = (e) => e.response?.data?.error?.error_user_msg || e.response?.data?.error?.message || e.message;
 
@@ -50,7 +50,7 @@ router.post('/upload-sample', authMiddleware, upload.single('file'), async (req,
 // Yeni şablon oluştur (Meta onayına gönderir)
 router.post('/', authMiddleware, async (req, res) => {
   try {
-    const { name, category, language, headerType, headerText, headerHandle, bodyText, bodyExamples, footer, buttons } = req.body;
+    const { carousel, name, category, language, headerType, headerText, headerHandle, bodyText, bodyExamples, footer, buttons } = req.body;
     if (!/^[a-z0-9_]{1,512}$/.test(name || '')) return res.status(400).json({ error: 'Şablon adı yalnızca küçük harf, rakam ve alt çizgi içerebilir (boşluk/Türkçe karakter yok)' });
     if (!bodyText || !bodyText.trim()) return res.status(400).json({ error: 'Mesaj metni gerekli' });
     if (!['MARKETING', 'UTILITY'].includes(category)) return res.status(400).json({ error: 'Kategori geçersiz' });
@@ -72,9 +72,26 @@ router.post('/', authMiddleware, async (req, res) => {
       body.example = { body_text: [ex.slice(0, new Set(vars).size)] };
     }
     components.push(body);
-    if (footer) components.push({ type: 'FOOTER', text: footer });
+    const cardList = carousel && Array.isArray(carousel.cards) ? carousel.cards : null;
+    if (cardList) {
+      if (category !== 'MARKETING') return res.status(400).json({ error: 'Carousel yalnızca Pazarlama kategorisinde açılabilir' });
+      if (cardList.length < 2 || cardList.length > 10) return res.status(400).json({ error: 'Carousel için 2 ile 10 arasında kart gerekli' });
+      if (cardList.some(c => !c.handle)) return res.status(400).json({ error: 'Her kart için görsel/video yükleyin' });
+      if (cardList.some(c => !c.body || !c.body.trim())) return res.status(400).json({ error: 'Her kart için kısa bir metin yazın' });
+      const bt = cardList[0].btnType;
+      if (!['URL', 'QUICK_REPLY'].includes(bt)) return res.status(400).json({ error: 'Kart düğmesi türü geçersiz' });
+      if (cardList.some(c => !c.btnText || (bt === 'URL' && !/^https?:\/\//.test(c.btnValue || '')))) return res.status(400).json({ error: 'Her kart için düğme yazısı ve (link ise) https:// ile başlayan URL girin' });
+      components.push({ type: 'CAROUSEL', cards: cardList.map(c => {
+        const fmt = (c.mime || '').startsWith('video/') ? 'VIDEO' : 'IMAGE';
+        return { components: [
+          { type: 'HEADER', format: fmt, example: { header_handle: [c.handle] } },
+          { type: 'BODY', text: c.body.trim() },
+          { type: 'BUTTONS', buttons: [bt === 'URL' ? { type: 'URL', text: c.btnText, url: c.btnValue } : { type: 'QUICK_REPLY', text: c.btnText }] }
+        ] };
+      }) });
+    } else if (footer) components.push({ type: 'FOOTER', text: footer });
 
-    const btns = (buttons || []).filter(b => b.text).map(b => {
+    const btns = cardList ? [] : (buttons || []).filter(b => b.text).map(b => {
       if (b.type === 'URL') return { type: 'URL', text: b.text, url: b.value };
       if (b.type === 'PHONE_NUMBER') return { type: 'PHONE_NUMBER', text: b.text, phone_number: (b.value || '').replace(/\D/g, '') };
       return { type: 'QUICK_REPLY', text: b.text };
@@ -86,6 +103,12 @@ router.post('/', authMiddleware, async (req, res) => {
     if (headerHandle) {
       await TemplateMedia.deleteMany({ templateName: name });
       await TemplateMedia.updateOne({ handle: headerHandle }, { $set: { templateName: name }, $unset: { handle: 1 } });
+    }
+    if (cardList) {
+      await TemplateMedia.deleteMany({ templateName: new RegExp('^' + name + '#card\\d+$') });
+      for (let i = 0; i < cardList.length; i++) {
+        await TemplateMedia.updateOne({ handle: cardList[i].handle }, { $set: { templateName: `${name}#card${i}`, meta: { qr: cardList[0].btnType === 'QUICK_REPLY' ? [0] : [] } }, $unset: { handle: 1 } });
+      }
     }
     res.json({ success: true, id: r.data.id, status: r.data.status });
   } catch (e) {
@@ -107,6 +130,7 @@ router.get('/:name/media', authMiddleware, async (req, res) => {
 router.delete('/:name', authMiddleware, async (req, res) => {
   try {
     await TemplateMedia.deleteMany({ templateName: req.params.name });
+    await TemplateMedia.deleteMany({ templateName: new RegExp('^' + req.params.name.replace(/[^a-z0-9_]/gi, '') + '#card\\d+$') });
     await axios.delete(`${GRAPH}/${process.env.WABA_ID}/message_templates`, { headers: auth(), params: { name: req.params.name } });
     res.json({ success: true });
   } catch (e) {

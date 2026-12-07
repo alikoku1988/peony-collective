@@ -11,7 +11,7 @@ const IncomingMedia = require('../models/IncomingMedia');
 async function downloadMedia(msgDoc, mediaId, mime, filename) {
   try {
     const H = { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` };
-    const meta = await axios.get(`https://graph.facebook.com/v18.0/${mediaId}`, { headers: H });
+    const meta = await axios.get(`https://graph.facebook.com/v22.0/${mediaId}`, { headers: H });
     const file = await axios.get(meta.data.url, { headers: H, responseType: 'arraybuffer', maxContentLength: 15 * 1024 * 1024 });
     await IncomingMedia.create({ message: msgDoc._id, mediaId, mime: meta.data.mime_type || mime, filename, size: file.data.length, data: Buffer.from(file.data) });
     await IncomingMessage.updateOne({ _id: msgDoc._id }, { hasMedia: true, mediaMime: meta.data.mime_type || mime });

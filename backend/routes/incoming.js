@@ -101,7 +101,7 @@ router.post('/thread/:phone/send', authMiddleware, async (req, res) => {
   try {
     const phone = req.params.phone; const message = (req.body.message || '').trim();
     if (!message) return res.status(400).json({ error: 'Mesaj boş' });
-    const r = await axios.post(`https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
+    const r = await axios.post(`https://graph.facebook.com/v22.0/${process.env.PHONE_NUMBER_ID}/messages`,
       { messaging_product: 'whatsapp', to: phone, type: 'text', text: { body: message } },
       { headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } });
     const doc = await MessageStatus.create({ waMessageId: r.data?.messages?.[0]?.id, phone, text: message, status: 'accepted' });
@@ -153,7 +153,7 @@ router.post('/:id/reply', authMiddleware, async (req, res) => {
     if (!msg) return res.status(404).json({ error: 'Mesaj bulunamadı' });
     const { message } = req.body;
     await axios.post(
-      `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
+      `https://graph.facebook.com/v22.0/${process.env.PHONE_NUMBER_ID}/messages`,
       {
         messaging_product: 'whatsapp',
         to: msg.from,

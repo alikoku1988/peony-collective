@@ -7,6 +7,7 @@ const schema = new mongoose.Schema({
   mime: String,
   filename: String,
   size: Number,
+  meta: mongoose.Schema.Types.Mixed,
   data: Buffer,
   createdAt: { type: Date, default: Date.now }
 });

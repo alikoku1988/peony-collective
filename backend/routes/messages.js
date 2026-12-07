@@ -25,7 +25,7 @@ async function uploadToWhatsApp(buffer, mime, filename) {
   form.append('file', buffer, { filename, contentType: mime });
   form.append('messaging_product', 'whatsapp');
   form.append('type', mime);
-  const r = await axios.post(`https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/media`, form, {
+  const r = await axios.post(`https://graph.facebook.com/v22.0/${process.env.PHONE_NUMBER_ID}/media`, form, {
     headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`, ...form.getHeaders() }, maxBodyLength: Infinity
   });
   return r.data.id;
@@ -35,13 +35,39 @@ async function uploadToWhatsApp(buffer, mime, filename) {
 async function resolveMedia({ messageType, templateName, mediaId, headerFormat }) {
   if (messageType !== 'template') return {};
   if (mediaId) return { mediaId, headerFormat: (headerFormat || 'IMAGE').toLowerCase() };
+  // Carousel şablonu: kart görsellerini yükle
+  const cardDocs = await TemplateMedia.find({ templateName: new RegExp('^' + templateName.replace(/[^a-z0-9_]/gi, '') + '#card\\d+$') });
+  if (cardDocs.length) {
+    cardDocs.sort((a, b) => parseInt(a.templateName.split('#card')[1]) - parseInt(b.templateName.split('#card')[1]));
+    const cards = [];
+    for (const d of cardDocs) {
+      const id = await uploadToWhatsApp(d.data, d.mime, d.filename || 'card');
+      cards.push({ id, format: fmtFromMime(d.mime), qr: (d.meta && d.meta.qr) || [] });
+    }
+    return { cards };
+  }
   const stored = await TemplateMedia.findOne({ templateName }).sort({ createdAt: -1 });
   if (!stored) return {};
   const id = await uploadToWhatsApp(stored.data, stored.mime, stored.filename || 'media');
   return { mediaId: id, headerFormat: fmtFromMime(stored.mime) };
 }
 
-function buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId, headerFormat }) {
+function buildPayload(phone, { messageType, message, templateName, templateLanguage, mediaId, headerFormat, cards }) {
+  if (messageType === 'template' && cards && cards.length) {
+    return {
+      messaging_product: 'whatsapp', to: phone, type: 'template',
+      template: {
+        name: templateName, language: { code: templateLanguage || 'tr' },
+        components: [{ type: 'carousel', cards: cards.map((c, i) => ({
+          card_index: i,
+          components: [
+            { type: 'header', parameters: [{ type: c.format, [c.format]: { id: c.id } }] },
+            ...(c.qr || []).map(bi => ({ type: 'button', sub_type: 'quick_reply', index: String(bi), parameters: [{ type: 'payload', payload: `card${i}_btn${bi}` }] }))
+          ]
+        })) }]
+      }
+    };
+  }
   if (messageType === 'template') {
     return {
       messaging_product: 'whatsapp', to: phone, type: 'template',
@@ -57,7 +83,7 @@ function buildPayload(phone, { messageType, message, templateName, templateLangu
 
 async function sendToWhatsApp(payload) {
   const r = await axios.post(
-    `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`,
+    `https://graph.facebook.com/v22.0/${process.env.PHONE_NUMBER_ID}/messages`,
     payload,
     { headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` } }
   );
@@ -323,7 +349,7 @@ router.post('/bulk', authMiddleware, async (req, res) => {
     const log = await MessageLog.create({
       type: messageType === 'template' ? 'template' : 'bulk', message, templateName,
       totalContacts: contacts.length, contacts: contacts.map(c => c._id), status: 'processing',
-      job: { messageType, message, templateName, templateLanguage, mediaId: hdr.mediaId, headerFormat: hdr.headerFormat }
+      job: { messageType, message, templateName, templateLanguage, mediaId: hdr.mediaId, headerFormat: hdr.headerFormat, cards: hdr.cards }
     });
     runJob(log._id, ev => send(ev.type === 'start' ? { ...ev, skippedOptOut: r.optedOut.length } : ev)).then(() => { try { res.end(); } catch (e) {} });
   } catch (e) {
@@ -343,7 +369,7 @@ router.post('/logs/:id/resume', authMiddleware, async (req, res) => {
       const tmpl = log.type === 'template';
       let hdr = {};
       if (tmpl) { try { hdr = await resolveMedia({ messageType: 'template', templateName: log.templateName }); } catch (e) { return res.status(400).json({ error: 'Medya yüklenemedi: ' + (e.response?.data?.error?.message || e.message) }); } }
-      log.job = { messageType: tmpl ? 'template' : 'text', message: log.message, templateName: log.templateName, templateLanguage: req.body.templateLanguage || 'tr', mediaId: hdr.mediaId, headerFormat: hdr.headerFormat };
+      log.job = { messageType: tmpl ? 'template' : 'text', message: log.message, templateName: log.templateName, templateLanguage: req.body.templateLanguage || 'tr', mediaId: hdr.mediaId, headerFormat: hdr.headerFormat, cards: hdr.cards };
       log.markModified('job');
     } else if (log.job.messageType === 'template' && !log.job.mediaId) {
       // medya kimliği süresi dolmuş olabilir: saklı dosyadan yenile
@@ -388,7 +414,7 @@ router.startScheduled = async (sch) => {
   const hdr = await resolveMedia({ messageType: sch.messageType, templateName: sch.templateName }).catch(() => ({}));
   const log = await MessageLog.create({
     type: 'scheduled', message: sch.message, templateName: sch.templateName, totalContacts: contacts.length, contacts: contacts.map(c => c._id), status: 'processing',
-    job: { messageType: sch.messageType, message: sch.message, templateName: sch.templateName, templateLanguage: sch.templateLanguage, mediaId: hdr.mediaId, headerFormat: hdr.headerFormat }
+    job: { messageType: sch.messageType, message: sch.message, templateName: sch.templateName, templateLanguage: sch.templateLanguage, mediaId: hdr.mediaId, headerFormat: hdr.headerFormat, cards: hdr.cards }
   });
   runJob(log._id);
   return log;

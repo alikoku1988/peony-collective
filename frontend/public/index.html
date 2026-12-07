@@ -902,7 +902,7 @@ tr:hover td { background:var(--blush); }
     </div>
     <div style="margin-bottom:12px">
       <label class="form-label">Başlık</label>
-      <select class="select" id="tpl-header-type" onchange="tplHeaderChange()"><option value="NONE">Yok</option><option value="TEXT">Metin</option><option value="IMAGE">Görsel</option><option value="VIDEO">Video</option><option value="DOCUMENT">Dosya</option></select>
+      <select class="select" id="tpl-header-type" onchange="tplHeaderChange()"><option value="NONE">Yok</option><option value="TEXT">Metin</option><option value="IMAGE">Görsel</option><option value="VIDEO">Video</option><option value="DOCUMENT">Dosya</option><option value="CAROUSEL">🎠 Carousel (kaydırmalı kartlar)</option></select>
       <input class="input" id="tpl-header-text" placeholder="Başlık metni" style="display:none;margin-top:8px" maxlength="60">
       <div id="tpl-header-file-wrap" style="display:none;margin-top:8px">
         <input type="file" class="input" id="tpl-header-file" accept="image/jpeg,image/png,video/mp4,application/pdf" onchange="uploadTplSample()">
@@ -913,6 +913,13 @@ tr:hover td { background:var(--blush); }
       <label class="form-label">Mesaj metni <span style="color:var(--text-soft);font-weight:400">(değişken için {{1}}, {{2}} yazın)</span></label>
       <textarea class="input" id="tpl-body" rows="5" maxlength="1024" oninput="tplBodyChange()" placeholder="Merhaba {{1}}, yeni koleksiyonumuz yayında 🌸"></textarea>
       <div id="tpl-examples" style="margin-top:8px"></div>
+    </div>
+    <div id="tpl-carousel-wrap" style="display:none;margin-bottom:12px;background:#fdf2f8;border-radius:12px;padding:12px">
+      <label class="form-label">Kartlar (2–10) · hepsi aynı türde olmalı (görsel veya MP4)</label>
+      <select class="select" id="tpl-card-btntype" style="margin-bottom:8px" onchange="renderCards()"><option value="URL">Kart düğmesi: Web sitesi linki</option><option value="QUICK_REPLY">Kart düğmesi: Hızlı yanıt</option></select>
+      <div id="tpl-cards"></div>
+      <button class="btn btn-outline btn-sm" type="button" onclick="addCard()">+ Kart ekle</button>
+      <div style="font-size:11px;color:var(--text-soft);margin-top:6px">Carousel'de alt bilgi ve ana düğmeler kullanılamaz. Ana mesaj metni kartların üstünde görünür.</div>
     </div>
     <div style="margin-bottom:12px"><label class="form-label">Alt bilgi (isteğe bağlı)</label><input class="input" id="tpl-footer" maxlength="60" placeholder="Peony Collective"></div>
     <div style="margin-bottom:12px">
@@ -2423,6 +2430,7 @@ function openTemplateModal() {
   document.getElementById('tpl-buttons').innerHTML = '';
   document.getElementById('tpl-examples').innerHTML = '';
   document.getElementById('tpl-error').style.display = 'none';
+  tplCards = [];
   tplHeaderChange();
   openModal('template-modal');
 }
@@ -2430,8 +2438,46 @@ function tplHeaderChange() {
   const t = document.getElementById('tpl-header-type').value;
   document.getElementById('tpl-header-text').style.display = t === 'TEXT' ? '' : 'none';
   document.getElementById('tpl-header-file-wrap').style.display = ['IMAGE','VIDEO','DOCUMENT'].includes(t) ? '' : 'none';
+  const car = t === 'CAROUSEL';
+  document.getElementById('tpl-carousel-wrap').style.display = car ? '' : 'none';
+  if (car && !tplCards.length) { addCard(); addCard(); }
   tplHandle = null;
   document.getElementById('tpl-header-file-status').textContent = "Meta'ya örnek olarak gösterilecek bir dosya seçin";
+}
+let tplCards = [];
+function addCard() { if (tplCards.length >= 10) return; syncCards(); tplCards.push({ handle: null, mime: '', body: '', btnText: '', btnValue: '', status: '' }); renderCards(); }
+function delCard(i) { syncCards(); tplCards.splice(i, 1); renderCards(); }
+function syncCards() {
+  document.querySelectorAll('#tpl-cards .tpl-card').forEach((el, i) => {
+    if (!tplCards[i]) return;
+    tplCards[i].body = el.querySelector('.c-body').value;
+    tplCards[i].btnText = el.querySelector('.c-btn').value;
+    tplCards[i].btnValue = el.querySelector('.c-url') ? el.querySelector('.c-url').value : '';
+  });
+}
+function renderCards() {
+  syncCards();
+  const bt = document.getElementById('tpl-card-btntype').value;
+  document.getElementById('tpl-cards').innerHTML = tplCards.map((c, i) => `<div class="tpl-card" style="background:#fff;border-radius:10px;padding:10px;margin-bottom:8px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><strong style="font-size:13px">Kart ${i + 1}</strong><button class="btn btn-outline btn-sm" type="button" onclick="delCard(${i})">✕</button></div>
+    <input type="file" class="input" accept="image/jpeg,image/png,video/mp4" onchange="uploadCardMedia(${i}, this)" style="margin-bottom:4px">
+    <div style="font-size:12px;margin-bottom:6px;color:${c.handle ? '#16a34a' : 'var(--text-soft)'}">${c.status || 'Görsel (JPG/PNG) veya MP4 seçin'}</div>
+    <input class="input c-body" maxlength="160" placeholder="Kart metni (en fazla 160 karakter)" value="${esc(c.body)}" style="margin-bottom:6px">
+    <input class="input c-btn" maxlength="25" placeholder="Düğme yazısı, ör: Hemen İncele" value="${esc(c.btnText)}" style="margin-bottom:6px">
+    ${bt === 'URL' ? `<input class="input c-url" placeholder="https://..." value="${esc(c.btnValue)}">` : ''}
+  </div>`).join('');
+}
+async function uploadCardMedia(i, input) {
+  const f = input.files[0]; if (!f) return;
+  if (!['image/jpeg', 'image/png', 'video/mp4'].includes(f.type)) { tplCards[i].handle = null; tplCards[i].status = '❌ Yalnızca JPG, PNG veya MP4'; renderCards(); return; }
+  syncCards(); tplCards[i].status = '⏳ Yükleniyor...'; renderCards();
+  const fd = new FormData(); fd.append('file', f);
+  try {
+    const r = await fetch(`${API}/api/templates/upload-sample`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
+    const d = await r.json(); if (d.error) throw new Error(d.error);
+    tplCards[i].handle = d.handle; tplCards[i].mime = f.type; tplCards[i].status = '✅ ' + f.name;
+  } catch (e) { tplCards[i].handle = null; tplCards[i].status = '❌ ' + e.message; }
+  renderCards();
 }
 function tplBodyChange() {
   const vars = [...new Set((document.getElementById('tpl-body').value.match(/\{\{\d+\}\}/g) || []))];
@@ -2478,12 +2524,13 @@ async function submitTemplate() {
     name: document.getElementById('tpl-name').value.trim(),
     category: document.getElementById('tpl-category').value,
     language: document.getElementById('tpl-lang').value,
-    headerType: ht, headerText: document.getElementById('tpl-header-text').value,
+    headerType: ht === 'CAROUSEL' ? 'NONE' : ht, headerText: document.getElementById('tpl-header-text').value,
     headerHandle: tplHandle,
     bodyText: document.getElementById('tpl-body').value,
     bodyExamples: [...document.querySelectorAll('#tpl-examples input')].map(i => i.value.trim()),
     footer: document.getElementById('tpl-footer').value.trim(),
-    buttons: [...document.querySelectorAll('#tpl-buttons > div')].map(d => { const [t, x, v] = d.querySelectorAll('select,input'); return { type: t.value, text: x.value.trim(), value: v.value.trim() }; })
+    carousel: ht === 'CAROUSEL' ? (syncCards(), { cards: tplCards.map(c => ({ handle: c.handle, mime: c.mime, body: c.body, btnType: document.getElementById('tpl-card-btntype').value, btnText: c.btnText, btnValue: c.btnValue })) }) : undefined,
+    buttons: ht === 'CAROUSEL' ? [] : [...document.querySelectorAll('#tpl-buttons > div')].map(d => { const [t, x, v] = d.querySelectorAll('select,input'); return { type: t.value, text: x.value.trim(), value: v.value.trim() }; })
   };
   const btn = document.getElementById('tpl-submit'); btn.disabled = true;
   const d = await api('POST', '/api/templates', body);
