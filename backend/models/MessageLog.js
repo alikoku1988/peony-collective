@@ -14,4 +14,6 @@ const messageLogSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 
+messageLogSchema.index({ createdAt: -1 });
+
 module.exports = mongoose.model('MessageLog', messageLogSchema);

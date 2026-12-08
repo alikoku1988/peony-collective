@@ -15,4 +15,8 @@ const incomingMessageSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 
+incomingMessageSchema.index({ from: 1, createdAt: -1 });
+incomingMessageSchema.index({ createdAt: -1 });
+incomingMessageSchema.index({ from: 1, isRead: 1 });
+
 module.exports = mongoose.model('IncomingMessage', incomingMessageSchema);

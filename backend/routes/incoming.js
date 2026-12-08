@@ -17,16 +17,16 @@ router.get('/threads', authMiddleware, async (req, res) => {
       { $group: { _id: '$from', name: { $first: '$name' }, last: { $first: '$message' }, lastAt: { $first: '$createdAt' },
                   unread: { $sum: { $cond: [{ $eq: ['$isRead', false] }, 1, 0] } }, count: { $sum: 1 } } },
       { $sort: { lastAt: -1 } }, { $limit: 300 }
-    ]);
+    ]).allowDiskUse(true);
     const phones = agg.map(a => a._id);
     const contacts = await Contact.find({ phone: { $in: phones } }, 'name phone labels note');
     const cname = Object.fromEntries(contacts.map(c => [c.phone, c.name]));
     const cmeta = Object.fromEntries(contacts.map(c => [c.phone, { labels: c.labels || [], note: c.note || '' }]));
     // Son giden mesaj bu kişiye daha yeniyse onu özet olarak göster
     const outs = await MessageStatus.aggregate([
-      { $match: { phone: { $in: phones } } }, { $sort: { createdAt: -1 } },
+      { $match: { phone: { $in: phones } } }, { $sort: { phone: 1, createdAt: -1 } },
       { $group: { _id: '$phone', at: { $first: '$createdAt' }, text: { $first: '$text' }, log: { $first: '$log' } } }
-    ]);
+    ]).allowDiskUse(true);
     const outBy = Object.fromEntries(outs.map(o => [o._id, o]));
     const logs = await MessageLog.find({ _id: { $in: outs.map(o => o.log).filter(Boolean) } }, 'templateName message');
     const logBy = Object.fromEntries(logs.map(l => [String(l._id), l]));

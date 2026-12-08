@@ -15,4 +15,8 @@ const schema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 
+schema.index({ phone: 1, createdAt: -1 });
+schema.index({ log: 1, status: 1 });
+schema.index({ createdAt: -1 });
+
 module.exports = mongoose.model('MessageStatus', schema);
